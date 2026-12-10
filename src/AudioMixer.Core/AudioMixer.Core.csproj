@@ -13,9 +13,9 @@
   <ItemGroup>
     <Content Include="..\..\native\bin\audiomixer_denoise.dll;..\..\native\bin\DeepFilterNet3_onnx.tar.gz"
              Condition="Exists('..\..\native\bin\audiomixer_denoise.dll')"
-             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" ExcludeFromSingleFile="true" />
     <Content Include="..\..\native\bin\phonon.dll;..\..\native\bin\SteamAudio-THIRDPARTY.md" Condition="Exists('..\..\native\bin\phonon.dll')"
-             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <ItemGroup>
