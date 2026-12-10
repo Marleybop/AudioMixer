@@ -183,6 +183,9 @@ switch (command)
     case "eq-compare":
         await EqCompareCommand.Run(endpoints, args);
         break;
+    case "volume-check":
+        await VolumeCheckCommand.Run(endpoints);
+        break;
     case "meter":
         await MeterCommand.Run(args);
         break;

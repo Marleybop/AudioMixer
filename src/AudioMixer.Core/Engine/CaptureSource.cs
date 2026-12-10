@@ -51,6 +51,16 @@ public sealed class CaptureSource : IDisposable
             .WithMmcssThreadPriority(MmcssTask);
         if (options.Loopback)
             builder = builder.WithLoopbackCapture();
+        if (options.Loopback)
+        {
+            // Loopback hears through Windows' mute on the device (its volume it does follow), so follow the mute here: the
+            // Volume Mixer's mute on a channel then works the same as with Sonar.
+            // Its own device object: the caller's is released once this is set up.
+            _volumeEnumerator = new MMDeviceEnumerator();
+            _volumeDevice = _volumeEnumerator.GetDevice(device.ID);
+            _endpointVolume = _volumeDevice.AudioEndpointVolume;
+            _endpointMuted = _endpointVolume.Mute;
+        }
         if (options.EchoReference is { } reference)
             // Windows' echo cancelling only runs on a mic opened for calls; it takes out what plays on the reference.
             builder = builder.WithCommunicationsMode().WithEchoCancellationReferenceEndpoint(reference);
@@ -98,6 +108,11 @@ public sealed class CaptureSource : IDisposable
     // callback is still running or will run, so the native noise-cancelling and spatial objects it used can be freed.
     readonly object _gate = new();
     bool _closed;
+    readonly MMDeviceEnumerator? _volumeEnumerator;
+    readonly MMDevice? _volumeDevice;
+    readonly AudioEndpointVolume? _endpointVolume;
+    bool _endpointMuted;
+    int _packets;
 
     void OnData(ReadOnlySpan<byte> data, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)
     {
@@ -110,6 +125,12 @@ public sealed class CaptureSource : IDisposable
 
     void Process(ReadOnlySpan<byte> data, AudioClientBufferFlags flags)
     {
+        // Read the device's mute every 10 packets (about every 100 ms); cheap, and needs no notification thread.
+        if (_endpointVolume is not null && ++_packets % 10 == 0)
+        {
+            try { _endpointMuted = _endpointVolume.Mute; }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
         var channels = _format.Channels;
         var sampleCount = data.Length / (_format.BitsPerSample / 8);
         var frames = sampleCount / channels;
@@ -119,7 +140,7 @@ public sealed class CaptureSource : IDisposable
         Grow(ref _stereo, frames * 2);
 
         var samples = _samples.AsSpan(0, frames * channels);
-        if ((flags & AudioClientBufferFlags.Silent) != 0)
+        if ((flags & AudioClientBufferFlags.Silent) != 0 || _endpointMuted)
             samples.Clear();
         else
             SampleConverter.ToFloat(data, _format, _samples);
@@ -191,6 +212,9 @@ public sealed class CaptureSource : IDisposable
         Interlocked.Exchange(ref _stopped, 1);
         lock (_gate)
             _closed = true;
+        _endpointVolume?.Dispose();
+        _volumeDevice?.Dispose();
+        _volumeEnumerator?.Dispose();
         try { _recorder.StopRecording(); }
         catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
         _recorder.Dispose();
