@@ -186,32 +186,41 @@ public sealed class SpatialRenderer : IDisposable
         for (var i = 0; i < _effects.Length; i++)
             if (_effects[i] != IntPtr.Zero)
                 Phonon.iplBinauralEffectRelease(ref _effects[i]);
+        _shared.Release();
     }
 
-    /// <summary>One Steam Audio context and HRTF per sample rate, shared by every channel and kept for the app's life.</summary>
+    /// <summary>
+    /// A Steam Audio context and HRTF. Each renderer has its own: renderers run on different capture threads, and sharing
+    /// one between threads mixed up their output (a left speaker came out on the right) in tests.
+    /// </summary>
     sealed class Shared
     {
-        static readonly Dictionary<int, Shared?> ByRate = new();
         public IntPtr Context;
         public IntPtr Hrtf;
 
         public static Shared? For(int sampleRate)
         {
-            lock (ByRate)
             {
-                if (ByRate.TryGetValue(sampleRate, out var existing))
-                    return existing;
                 var shared = new Shared();
                 var context = new Phonon.ContextSettings { Version = Phonon.Version };
                 var audio = new Phonon.AudioSettings { SamplingRate = sampleRate, FrameSize = FrameSize };
                 var hrtf = new Phonon.HrtfSettings { Type = 0, Volume = 1, NormType = 0 }; // Steam Audio's built-in HRTF
                 var ok = Phonon.iplContextCreate(ref context, out shared.Context) == 0
                          && Phonon.iplHRTFCreate(shared.Context, ref audio, ref hrtf, out shared.Hrtf) == 0;
-                if (!ok)
-                    Log.Warn($"Steam Audio couldn't load its HRTF at {sampleRate} Hz");
-                ByRate[sampleRate] = ok ? shared : null;
-                return ok ? shared : null;
+                if (ok)
+                    return shared;
+                Log.Warn($"Steam Audio couldn't load its HRTF at {sampleRate} Hz");
+                shared.Release();
+                return null;
             }
+        }
+
+        public void Release()
+        {
+            if (Hrtf != IntPtr.Zero)
+                Phonon.iplHRTFRelease(ref Hrtf);
+            if (Context != IntPtr.Zero)
+                Phonon.iplContextRelease(ref Context);
         }
     }
 
@@ -291,6 +300,12 @@ public sealed class SpatialRenderer : IDisposable
 
         [DllImport(Library, CallingConvention = CallingConvention.StdCall)]
         public static extern void iplBinauralEffectRelease(ref IntPtr effect);
+
+        [DllImport(Library, CallingConvention = CallingConvention.StdCall)]
+        public static extern void iplHRTFRelease(ref IntPtr hrtf);
+
+        [DllImport(Library, CallingConvention = CallingConvention.StdCall)]
+        public static extern void iplContextRelease(ref IntPtr context);
 
         [DllImport(Library, CallingConvention = CallingConvention.StdCall)]
         static extern int iplBinauralEffectApply(IntPtr effect, ref BinauralEffectParams parameters, ref AudioBuffer input, ref AudioBuffer output);
