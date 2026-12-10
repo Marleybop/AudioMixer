@@ -180,6 +180,9 @@ switch (command)
     case "latency":
         await LatencyCommand.Run(endpoints, args);
         break;
+    case "eq-compare":
+        await EqCompareCommand.Run(endpoints, args);
+        break;
     case "meter":
         await MeterCommand.Run(args);
         break;

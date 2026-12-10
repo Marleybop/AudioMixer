@@ -108,3 +108,25 @@ public class SmartVolumeProcessorTests
         Assert.Equal(copy, audio);
     }
 }
+
+public class SonarBoostShapeTests
+{
+    /// <summary>Sonar's response, measured through its APO (eq-compare, 2026-12-09), at +6 dB on each boost.</summary>
+    [Theory]
+    [InlineData("bass", 40, 2.8)]
+    [InlineData("bass", 150, 3.1)]
+    [InlineData("voice", 1000, 3.7)]
+    [InlineData("voice", 4000, 3.8)]
+    [InlineData("treble", 4000, 2.7)]
+    [InlineData("treble", 12000, 4.2)]
+    public void Boosts_match_Sonars_measured_shape(string boost, double frequency, double sonarDb)
+    {
+        var s = SoundSettings.Flat(Channel.Game);
+        s.BassBoostState = new Effect(boost == "bass", 6);
+        s.VoiceClarityState = new Effect(boost == "voice", 6);
+        s.TrebleBoostState = new Effect(boost == "treble", 6);
+        var db = s.BoostFilters().Where(f => f.Enabled)
+            .Sum(f => BiquadCoefficients.For(f.Type, f.Frequency, f.QFactor, f.Gain, 48000).ResponseDb(frequency, 48000));
+        Assert.Equal(sonarDb, db, 0.4);
+    }
+}
