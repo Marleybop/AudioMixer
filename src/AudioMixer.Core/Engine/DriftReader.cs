@@ -67,6 +67,9 @@ public sealed class DriftReader
             }
             _playing = true;
             _phase = 0;
+            // Start exactly at the target: a burst on start-up would otherwise push the drift control off for seconds.
+            _ring.Skip(available - TargetFrames);
+            available = TargetFrames;
             _smoothedFill = available;
             Array.Clear(_prev);
         }

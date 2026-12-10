@@ -261,9 +261,9 @@ public class DriftReaderTests
         Assert.True(reader.Read(output));
         while (reader.Read(output)) { }       // drains, then stops
         Assert.False(reader.IsPlaying);
-        ring.Write(new float[500 * 2]);
+        ring.Write(new float[200 * 2]);
         Assert.False(reader.Read(output));   // below the margin: still waiting
-        ring.Write(new float[500 * 2]);
+        ring.Write(new float[800 * 2]);
         Assert.True(reader.Read(output));
     }
 
@@ -272,7 +272,9 @@ public class DriftReaderTests
     {
         var ring = new AudioRing(2, 48000);
         var reader = new DriftReader(ring, targetFrames: 960, maxFramesPerRead: Block);
-        ring.Write(new float[10000 * 2]);
+        ring.Write(new float[960 * 2]);
+        reader.Read(new float[Block * 2]);   // playing
+        ring.Write(new float[10000 * 2]);     // a stalled reader comes back to a backlog
         reader.Read(new float[Block * 2]);
         Assert.Equal(1, reader.Resyncs);
         Assert.InRange(ring.AvailableFrames, 400, 960);
