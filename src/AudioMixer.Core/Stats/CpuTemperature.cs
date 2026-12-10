@@ -242,7 +242,9 @@ public static class CpuTemperature
               </Actions>
             </Task>
             """;
-        var file = Path.Combine(Path.GetTempPath(), "AudioMixer.Sensors.xml");
+        // Written inside the admin-only install folder, never the user's Temp: a file there could be swapped by anything running
+        // as the user between writing it and schtasks reading it, and the task runs as administrator.
+        var file = Path.Combine(InstallFolder, "AudioMixer.Sensors.xml");
         File.WriteAllText(file, xml, Encoding.Unicode);
         try { return Schtasks($"/Create /TN \"{TaskName}\" /XML \"{file}\" /F").Code == 0; }
         finally { File.Delete(file); }
