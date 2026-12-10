@@ -22,6 +22,11 @@ version can change how things work.
 - `tools/build-native.ps1` builds the noise cancelling from source and fetches Steam Audio (both optional). Releases ship
   them next to `AudioMixer.exe`.
 - CLI commands to check the engine: `engine`, `latency`, `eq-compare`, `mic-check`, `volume-check`, `denoise`, `meter`.
+- **AudioMixer's own virtual audio driver** (in development, `driver/`, MS-PL): Game, Chat, Media and Aux playback devices in
+  7.1, plus a Mic Feed playback device joined inside the driver to a Microphone recording device. Not signed yet, so it
+  only installs with test signing on; it's the step to running with no SteelSeries software at all.
+- `cable-check` CLI command: plays a tone into one device and checks it comes out of another (or its loopback) on the right
+  channel, at the right level, with no gaps, and how late.
 
 ### Fixed
 - Nothing was routed through AudioMixer after GG was quit from its tray icon: GG turns all of Sonar's devices off in Windows when

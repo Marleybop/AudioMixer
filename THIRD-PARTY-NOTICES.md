@@ -20,6 +20,10 @@ AudioMixer itself is under the [MIT license](LICENSE). The release build include
 
 The MPL-2.0 libraries are used as published on NuGet. Their source code is at the links above.
 
+**AudioMixer's driver** (`driver/`, in development and not part of releases yet) is based on Microsoft's
+[SimpleAudioSample](https://github.com/microsoft/Windows-driver-samples/tree/main/audio/simpleaudiosample) and is licensed under
+the Microsoft Public License (MS-PL), in `driver/LICENSE`.
+
 **Not included:**
 - **The PawnIO driver** (GPL), which the optional CPU temperature needs. Install it yourself from https://pawnio.eu/.
 - **SteelSeries software.** AudioMixer uses the Sonar driver and engine that SteelSeries GG has already installed on your PC.
