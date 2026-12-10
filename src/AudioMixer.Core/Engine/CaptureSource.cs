@@ -9,7 +9,9 @@ namespace AudioMixer.Core.Engine;
 /// <param name="Loopback">Capture what plays on a playback endpoint (a channel's virtual device) rather than record.</param>
 /// <param name="EchoReference">For a mic: open it for calls with Windows' echo cancelling against this playback device.</param>
 /// <param name="Voice">For a mic: the voice chain (noise cancelling, gate, EQ, compressor), run on the capture thread.</param>
-public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReference = null, VoiceProcessor? Voice = null);
+/// <param name="Spatial">For a playback channel: spatial audio, which needs the channel's surround channels before they're folded down.</param>
+public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReference = null, VoiceProcessor? Voice = null,
+    SpatialRenderer? Spatial = null);
 
 /// <summary>
 /// Captures one endpoint and fills a stereo ring at the output's sample rate. For a playback endpoint (a channel's
@@ -29,7 +31,10 @@ public sealed class CaptureSource : IDisposable
     float[] _stereo = [];
     float[] _resampled = [];
     float[] _mono = [];
+    float[] _surround = [];
+    readonly int _resampleChannels;
     readonly VoiceProcessor? _voice;
+    readonly SpatialRenderer? _spatial;
     int _stopped;
 
     public CaptureSource(MMDevice device, int outputSampleRate, CaptureOptions options)
@@ -37,6 +42,7 @@ public sealed class CaptureSource : IDisposable
         DeviceId = device.ID;
         OutputSampleRate = outputSampleRate;
         _voice = options.Voice;
+        _spatial = options.Spatial;
         var builder = new WasapiRecorderBuilder()
             .WithDevice(device)
             .WithSharedMode()
@@ -62,6 +68,9 @@ public sealed class CaptureSource : IDisposable
             _resampler.SetRates(_format.SampleRate, outputSampleRate);
         }
 
+        // With spatial audio the surround channels are resampled as they are (Steam Audio runs at the output's rate);
+        // otherwise they're folded to stereo first, which is cheaper.
+        _resampleChannels = _spatial is not null ? _format.Channels : 2;
         Ring = new AudioRing(MixBus.Channels, outputSampleRate); // one second
         _recorder.DataAvailable += OnData;
         _recorder.RecordingStopped += (_, e) => OnStopped(e.Exception);
@@ -95,25 +104,39 @@ public sealed class CaptureSource : IDisposable
         Grow(ref _samples, sampleCount);
         Grow(ref _stereo, frames * 2);
 
+        var samples = _samples.AsSpan(0, frames * channels);
         if ((flags & AudioClientBufferFlags.Silent) != 0)
-            Array.Clear(_stereo, 0, frames * 2);
+            samples.Clear();
         else
-        {
             SampleConverter.ToFloat(data, _format, _samples);
-            Downmix.ToStereo(_samples.AsSpan(0, frames * channels), channels, _stereo);
-        }
 
-        if (_resampler is null)
+        if (_spatial is null)
         {
-            Deliver(_stereo.AsSpan(0, frames * 2));
+            Downmix.ToStereo(samples, channels, _stereo);
+            Deliver(Resample(_stereo.AsSpan(0, frames * 2), 2));
             return;
         }
-        var input = _resampler.ResamplePrepare(frames, 2, out var inBuffer);
-        _stereo.AsSpan(0, input * 2).CopyTo(inBuffer);
+        var surround = Resample(samples, channels);
+        var outFrames = surround.Length / channels;
+        Grow(ref _surround, outFrames * 2);
+        var stereo = _surround.AsSpan(0, outFrames * 2);
+        if (!_spatial.Render(surround, channels, stereo))
+            Downmix.ToStereo(surround, channels, stereo);
+        Deliver(stereo);
+    }
+
+    /// <summary>Converts to the output's rate (or returns the input when it's already there).</summary>
+    Span<float> Resample(Span<float> input, int channels)
+    {
+        if (_resampler is null)
+            return input;
+        var frames = input.Length / channels;
+        var take = _resampler.ResamplePrepare(frames, channels, out var inBuffer);
+        input[..(take * channels)].CopyTo(inBuffer);
         var maxOut = (int)Math.Ceiling(frames * (double)OutputSampleRate / _format.SampleRate) + 16;
-        Grow(ref _resampled, maxOut * 2);
-        var produced = _resampler.ResampleOut(_resampled, input, maxOut, 2);
-        Deliver(_resampled.AsSpan(0, produced * 2));
+        Grow(ref _resampled, maxOut * channels);
+        var produced = _resampler.ResampleOut(_resampled, take, maxOut, channels);
+        return _resampled.AsSpan(0, produced * channels);
     }
 
     /// <summary>Runs the voice chain, if any, on the mono mix of the two channels, then hands the audio over.</summary>

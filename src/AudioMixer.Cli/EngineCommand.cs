@@ -6,7 +6,7 @@ using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
 /// <summary>
-/// engine [seconds] [channel…] [--tone] — runs AudioMixer's own engine for a while: turns Sonar's routing off for the
+/// engine [seconds] [channel…] [--tone] [--spatial] — runs AudioMixer's own engine for a while: turns Sonar's routing off for the
 /// given channels (Media if none), captures them and plays them on the headset, printing the engine's numbers every
 /// second. With --tone it plays a quiet 440 Hz tone into the first channel so there's something to hear. Sonar's routing
 /// is put back however the command ends.
@@ -21,6 +21,7 @@ static class EngineCommand
         if (channels.Count == 0)
             channels.Add(Channel.Media);
         var tone = args.Contains("--tone");
+        var spatial = args.Contains("--spatial");
 
         var all = endpoints.GetAll();
         var headset = all.FirstOrDefault(e => e.IsNovaProWireless && e.Flow == EndpointFlow.Output && e.State == EndpointState.Active);
@@ -58,6 +59,13 @@ static class EngineCommand
                 sonar.SetOutputDevice(route.Channel, null); // Sonar stops sending it to the headset; we take over
             using var engine = new AudioEngine();
             engine.Faulted += (_, _) => Console.WriteLine("engine: something stopped; re-applying");
+            if (spatial)
+            {
+                var sound = SoundSettings.Flat(Channel.Game);
+                sound.VirtualSurroundState = true;
+                foreach (var route in routes)
+                    engine.SetMix(route.Channel, new ChannelMix(sound));
+            }
             foreach (var problem in engine.Apply(routes))
                 Console.WriteLine(problem);
             Console.WriteLine($"Playing {string.Join(", ", routes.Select(r => r.Channel))} on {headset.DisplayName} for {seconds} s (Ctrl+C stops).");

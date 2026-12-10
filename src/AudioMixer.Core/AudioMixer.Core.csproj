@@ -8,11 +8,13 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <!-- Noise cancelling, built from source by tools/build-native.ps1. Optional: without it the app runs and shows
-       noise cancelling as unavailable. -->
+  <!-- Noise cancelling (built from source) and spatial audio (Steam Audio), both from tools/build-native.ps1. Optional:
+       without them the app runs and shows those effects as unavailable. -->
   <ItemGroup>
     <Content Include="..\..\native\bin\audiomixer_denoise.dll;..\..\native\bin\DeepFilterNet3_onnx.tar.gz"
              Condition="Exists('..\..\native\bin\audiomixer_denoise.dll')"
+             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    <Content Include="..\..\native\bin\phonon.dll;..\..\native\bin\SteamAudio-THIRDPARTY.md" Condition="Exists('..\..\native\bin\phonon.dll')"
              CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 

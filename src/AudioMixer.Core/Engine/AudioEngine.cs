@@ -41,6 +41,9 @@ public sealed class AudioEngine : IDisposable
     /// <summary>True if AI noise cancelling is available for the mic (its library and model were found).</summary>
     public bool CanCancelNoise { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, DeepFilterSuppressor.ModelFileName));
 
+    /// <summary>True if spatial audio is available (Steam Audio was found).</summary>
+    public bool CanSpatialize { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, "phonon.dll"));
+
     /// <summary>Something stopped by itself (a device went away or changed format). Re-apply the routes to recover.</summary>
     public event EventHandler? Faulted;
 
@@ -84,10 +87,13 @@ public sealed class AudioEngine : IDisposable
         lock (_lock)
         {
             _mixes[channel] = mix;
-            if (_slots.TryGetValue(channel, out var slot))
-                slot.Input.Processor.Mix = mix;
             if (channel == Channel.Chat && _chatVoice is not null)
                 _chatVoice.Sound = mix.Sound;
+            if (!_slots.TryGetValue(channel, out var slot))
+                return;
+            slot.Input.Processor.Mix = mix;
+            if (slot.Spatial is { } spatial)
+                spatial.Sound = mix.Sound;
         }
     }
 
@@ -133,6 +139,7 @@ public sealed class AudioEngine : IDisposable
         var output = GetOutput(route.OutputId!);
         using var captureDevice = _enumerator.GetDevice(route.CaptureId);
         MMDevice? echoReference = null;
+        SpatialRenderer? spatialRenderer = null;
         CaptureOptions options;
         if (route.Channel == Channel.Mic)
         {
@@ -140,16 +147,24 @@ public sealed class AudioEngine : IDisposable
                 echoReference = _enumerator.GetDevice(referenceId);
             options = new CaptureOptions(EchoReference: echoReference, Voice: _voice ??= CreateVoice(output.SampleRate, _voiceSound));
         }
-        else if (route.Channel == Channel.Chat)
+        else if (route.Channel != Channel.Chat)
+        {
+            // Spatial audio renders on the capture thread, at the output's rate, before the stereo fold-down.
+            var spatial = SpatialRenderer.TryCreate(output.SampleRate);
+            if (spatial is not null)
+                spatial.Sound = _mixes.GetValueOrDefault(route.Channel)?.Sound;
+            spatialRenderer = spatial;
+            options = new CaptureOptions(Loopback: true, Spatial: spatial);
+        }
+        else
             // Incoming voices get the voice chain too (noise cancelling, gate, EQ, compressor), on the capture thread.
             options = new CaptureOptions(Loopback: true, Voice: _chatVoice ??= CreateVoice(output.SampleRate, _mixes.GetValueOrDefault(Channel.Chat)?.Sound));
-        else
-            options = new CaptureOptions(Loopback: true);
         CaptureSource capture;
         try { capture = new CaptureSource(captureDevice, output.SampleRate, options); }
         catch
         {
             echoReference?.Dispose();
+            spatialRenderer?.Dispose();
             throw;
         }
         try
@@ -165,12 +180,13 @@ public sealed class AudioEngine : IDisposable
             capture.Stopped += (_, _) => OnFaulted();
             output.Bus.Add(input);
             capture.Start();
-            _slots[route.Channel] = new Slot(route, capture, output, input, echoReference);
+            _slots[route.Channel] = new Slot(route, capture, output, input, echoReference, spatialRenderer);
         }
         catch
         {
             capture.Dispose();
             echoReference?.Dispose();
+            spatialRenderer?.Dispose();
             throw;
         }
     }
@@ -182,6 +198,7 @@ public sealed class AudioEngine : IDisposable
         slot.Output.Bus.Remove(slot.Input);
         slot.Capture.Dispose();
         slot.EchoReference?.Dispose();
+        slot.Spatial?.Dispose();
     }
 
     OutputDevice GetOutput(string id)
@@ -248,5 +265,6 @@ public sealed class AudioEngine : IDisposable
         return new VoiceProcessor(sampleRate, suppressor) { Sound = sound };
     }
 
-    sealed record Slot(ChannelRoute Route, CaptureSource Capture, OutputDevice Output, BusInput Input, MMDevice? EchoReference);
+    sealed record Slot(ChannelRoute Route, CaptureSource Capture, OutputDevice Output, BusInput Input, MMDevice? EchoReference,
+        SpatialRenderer? Spatial);
 }

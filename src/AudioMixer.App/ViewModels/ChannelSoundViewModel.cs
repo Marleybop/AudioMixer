@@ -51,19 +51,21 @@ public sealed partial class ChannelSoundViewModel : ObservableObject
 
     bool _onOwnEngine;
     bool _engineCanCancelNoise;
+    bool _engineCanSpatialize;
 
     /// <summary>Tells the page which engine plays the channels, so effects it can't do yet are shown as such.</summary>
-    public void SetEngine(bool ownEngine, bool canCancelNoise)
+    public void SetEngine(bool ownEngine, bool canCancelNoise, bool canSpatialize)
     {
         _onOwnEngine = ownEngine;
         _engineCanCancelNoise = canCancelNoise;
+        _engineCanSpatialize = canSpatialize;
         OnPropertyChanged(nameof(SpatialAvailable));
         OnPropertyChanged(nameof(ImpactReductionAvailable));
         OnPropertyChanged(nameof(NoiseCancelAvailable));
     }
 
-    /// <summary>Spatial audio isn't in AudioMixer's engine yet.</summary>
-    public bool SpatialAvailable => !_onOwnEngine;
+    /// <summary>AudioMixer's engine needs Steam Audio for spatial audio (tools/build-native.ps1).</summary>
+    public bool SpatialAvailable => !_onOwnEngine || _engineCanSpatialize;
 
     /// <summary>Impact (keystroke) reduction isn't in AudioMixer's engine yet.</summary>
     public bool ImpactReductionAvailable => !_onOwnEngine;

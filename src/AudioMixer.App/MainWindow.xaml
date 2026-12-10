@@ -663,7 +663,7 @@
                                     <Border Style="{StaticResource EffectBox}">
                                         <StackPanel>
                                             <CheckBox Style="{StaticResource Switch}" Content="Spatial audio" IsChecked="{Binding SpatialOn}" IsEnabled="{Binding SpatialAvailable}"/>
-                                            <TextBlock Style="{StaticResource EffectHint}" Text="Not in AudioMixer's engine yet: switch to Sonar in Settings to use it."
+                                            <TextBlock Style="{StaticResource EffectHint}" Text="AudioMixer's spatial audio (Steam Audio) isn't installed (tools/build-native.ps1)."
                                                        Visibility="{Binding SpatialAvailable, Converter={StaticResource InvertVis}}"/>
                                             <TextBlock Style="{StaticResource EffectHint}" Text="Makes sound come from around you instead of inside your head."/>
                                             <StackPanel IsEnabled="{Binding SpatialOn}" Visibility="{Binding SpatialAvailable, Converter={StaticResource BoolToVis}}">
@@ -1155,7 +1155,7 @@
                                 <CheckBox Style="{StaticResource Switch}" FontWeight="Normal" Content="Use AudioMixer's own engine (preview)"
                                           IsChecked="{Binding UseOwnEngine}"/>
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                                           Text="Plays Game, Chat, Media, Aux and the mic itself, with lower latency than Sonar, and cleans the mic with its own noise cancelling. Not yet: spatial audio, smart volume and the voice effects on Chat. If AudioMixer closes, everything goes back to Sonar."/>
+                                           Text="Plays Game, Chat, Media, Aux and the mic itself, with lower latency than Sonar, with its own noise cancelling, spatial audio and smart volume. Not yet: impact (keystroke) reduction. If AudioMixer closes, everything goes back to Sonar."/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,16,0,0">

@@ -2,7 +2,11 @@ using AudioMixer.Core.Diagnostics;
 
 namespace AudioMixer.Tests;
 
-[Collection(nameof(LogTests))] // the log is static: keep these tests apart from each other
+/// <summary>The log is static and other tests write to it too, so these run on their own.</summary>
+[CollectionDefinition(nameof(LogTests), DisableParallelization = true)]
+public sealed class LogTestsCollection;
+
+[Collection(nameof(LogTests))]
 public sealed class LogTests : IDisposable
 {
     readonly string _folder = Directory.CreateTempSubdirectory("AudioMixerLog").FullName;
