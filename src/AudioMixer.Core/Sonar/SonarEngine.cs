@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using AudioMixer.Core.Diagnostics;
+using AudioMixer.Core.Engine;
 
 namespace AudioMixer.Core.Sonar;
 
@@ -19,7 +20,7 @@ public enum Channel
 /// Sonar.APOAPI.dll. All COM calls run on one dedicated thread: the objects come straight from
 /// DllGetClassObject, so there is no COM marshalling to make cross-thread calls safe.
 /// </summary>
-public sealed class SonarEngine : IDisposable
+public sealed class SonarEngine : IChannelControl, IDisposable
 {
     static readonly Guid ClsidBasicControl = new("DEA05346-7BE3-4DB0-AE9F-14423648EA7B");
     static readonly Guid IidBasicControl = new("40076C40-0E9C-4D14-9CF6-34839A766B8A");

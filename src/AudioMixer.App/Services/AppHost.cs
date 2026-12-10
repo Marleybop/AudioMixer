@@ -1,6 +1,7 @@
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Diagnostics;
+using AudioMixer.Core.Engine;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Routing;
 using AudioMixer.Core.Sonar;
@@ -21,6 +22,17 @@ public sealed class AppHost : IDisposable
     public AppConfig Config { get; private set; }
     public Router? Router { get; private set; }
 
+    /// <summary>AudioMixer's own engine while it's the one playing the channels (<see cref="EngineKind.AudioMixer"/>).</summary>
+    public AudioEngine? Engine { get; private set; }
+
+    /// <summary>Where channel volume, mute, sound and ChatMix go: our engine while it runs, otherwise Sonar.</summary>
+    public IChannelControl? Channels { get; private set; }
+
+    /// <summary>True while our engine, not Sonar's APO, plays the channels.</summary>
+    public bool UsingOwnEngine => Engine is not null;
+
+    readonly Timer _saveSoon;
+
     /// <summary>Raised when the router starts or stops (e.g. after taking over from GG).</summary>
     public event EventHandler? ActiveChanged;
 
@@ -31,6 +43,8 @@ public sealed class AppHost : IDisposable
         Config = AppConfig.Load();
         Sonar = SonarEngine.TryCreate(out var error);
         SonarError = error;
+        Channels = Sonar;
+        _saveSoon = new Timer(_ => SaveConfigQuietly());
         Headset.ConnectedChanged += (_, connected) =>
         {
             if (connected && IsActive)
@@ -46,11 +60,63 @@ public sealed class AppHost : IDisposable
             return true;
         if (SteelSeriesGG.IsSonarRunning)
             return false;
-        Router = new Router(Endpoints, Headset, Sonar, Config);
+        StartRouter();
         EnableBaseStationSoftwareMode(true);
         Router.Evaluate();
         ActiveChanged?.Invoke(this, EventArgs.Empty);
         return true;
+    }
+
+    void StartRouter()
+    {
+        if (Config.Engine == EngineKind.AudioMixer && Sonar is not null)
+        {
+            Engine = new AudioEngine();
+            Channels = new EngineChannelControl(Engine, Sonar, () => Config, () => _saveSoon.Change(800, Timeout.Infinite));
+        }
+        Router = new Router(Endpoints, Headset, Sonar, Config, Engine, Channels);
+    }
+
+    void StopRouter()
+    {
+        Router?.Dispose(); // gives the channels back to Sonar before the engine stops
+        Router = null;
+        Engine?.Dispose();
+        Engine = null;
+        Channels = Sonar;
+    }
+
+    /// <summary>Switches between Sonar's APO and our own engine. Audio carries on through the switch.</summary>
+    public void SetEngine(EngineKind kind)
+    {
+        if (Config.Engine == kind)
+            return;
+        var config = Config.Clone();
+        config.Channels = Config.Channels;
+        config.Engine = kind;
+        Config = config;
+        SaveConfigQuietly();
+        if (!IsActive)
+            return;
+        StopRouter();
+        StartRouter();
+        Router!.Evaluate();
+        ActiveChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Last resort when AudioMixer is about to die: hands the channels back to Sonar so sound keeps playing without us.
+    /// </summary>
+    public void HandBackOnCrash()
+    {
+        try { StopRouter(); }
+        catch (Exception e) { Log.Error("Couldn't hand the channels back to Sonar", e); }
+    }
+
+    void SaveConfigQuietly()
+    {
+        try { Config.Save(); }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { Log.Warn("Couldn't save the settings", e); }
     }
 
     /// <summary>Stops GG/Sonar (and optionally its autostart) and starts our router.</summary>
@@ -93,7 +159,8 @@ public sealed class AppHost : IDisposable
     {
         if (IsActive)
             EnableBaseStationSoftwareMode(false);
-        Router?.Dispose();
+        StopRouter();
+        _saveSoon.Dispose();
         Sonar?.Dispose();
         Headset.Dispose();
         Endpoints.Dispose();
