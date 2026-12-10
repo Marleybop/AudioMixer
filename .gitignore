@@ -38,3 +38,4 @@ notes/STANDALONE-RESEARCH.md
 native/denoise/.deps/
 native/denoise/target/
 native/bin/
+!native/denoise/Cargo.lock
