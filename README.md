@@ -78,6 +78,7 @@ signature. Everything goes to `native/bin` (about 80 MB), and builds copy it nex
   `driver-status`, `driver-restore`, and for the engine `engine`, `latency`, `eq-compare`, `mic-check`, `volume-check`, `denoise`,
   `meter`, …).
 - `notes/FINDINGS.md`: my notes on the base station protocol and the Sonar engine, with how sure I am of each.
+- `driver/`: AudioMixer's own virtual audio driver, in development (MS-PL, see `driver/README.md`).
 - `tools/make_icon.py`: draws the app icon (needs Pillow).
 
 ## Logs

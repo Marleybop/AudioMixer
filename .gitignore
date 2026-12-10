@@ -39,3 +39,7 @@ native/denoise/.deps/
 native/denoise/target/
 native/bin/
 !native/denoise/Cargo.lock
+
+# Driver build output (built on the driver lab VM)
+driver/**/x64/
+driver/**/ARM64/

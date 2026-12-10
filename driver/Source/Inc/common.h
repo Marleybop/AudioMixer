@@ -116,14 +116,20 @@ Abstract:
 #define MIN(x, y) ((x) < (y) ? (x) : (y))
 #define MAX(x, y) ((x) > (y) ? (x) : (y))
 
-#define MINWAVERT_POOLTAG           'RWNM'
-#define MINTOPORT_POOLTAG           'RTNM'
-#define MINADAPTER_POOLTAG          'uAyS'
+#define MINWAVERT_POOLTAG           'WRmA'
+#define MINTOPORT_POOLTAG           'PTmA'
+#define MINADAPTER_POOLTAG          'DAmA'
 
+// AudioMixer's endpoints. The four channels and the mic feed are playback endpoints; the mic is the only recording
+// endpoint. Keep the playback ones first: IsRenderDevice relies on the order.
 typedef enum
 {
-    eSpeakerDevice = 0,
-    eMicArrayDevice1,
+    eGameDevice = 0,
+    eChatDevice,
+    eMediaDevice,
+    eAuxDevice,
+    eMicFeedDevice,     // AudioMixer plays the processed mic here...
+    eMicDevice,         // ...and it comes out here, where Discord and games record it.
     eMaxDeviceType,
 } eDeviceType;
 

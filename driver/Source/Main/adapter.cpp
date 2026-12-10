@@ -22,6 +22,7 @@ Abstract:
 #include "definitions.h"
 #include "endpoints.h"
 #include "minipairs.h"
+#include "cable.h"
 
 typedef void (*fnPcDriverUnload) (PDRIVER_OBJECT);
 fnPcDriverUnload gPCDriverUnloadRoutine = NULL;
@@ -101,6 +102,7 @@ Environment:
 
     if (DriverObject == NULL)
     {
+        CableCleanup();
         goto Done;
     }
     
@@ -119,6 +121,9 @@ Environment:
     {
         WdfDriverMiniportUnload(WdfGetDriver());
     }
+
+    // Every stream is gone once the port driver has unloaded.
+    CableCleanup();
 Done:
     return;
 }
@@ -325,6 +330,15 @@ Return Value:
         Done);
 
     //
+    // The mic feed to microphone cable.
+    //
+    ntStatus = CableInitialize();
+    IF_FAILED_ACTION_JUMP(
+        ntStatus,
+        DPF(D_ERROR, ("CableInitialize failed, 0x%x", ntStatus)),
+        Done);
+
+    //
     // Tell the class driver to initialize the driver.
     //
     ntStatus =  PcInitializeAdapterDriver(DriverObject,
@@ -361,6 +375,7 @@ Done:
         }
 
         ReleaseRegistryStringBuffer();
+        CableCleanup();
     }
     
     return ntStatus;

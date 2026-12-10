@@ -228,7 +228,7 @@ protected:
 #pragma code_seg()
     BOOL IsRenderDevice()
     {
-        return m_DeviceType == eSpeakerDevice ? TRUE : FALSE;
+        return m_DeviceType < eMicDevice ? TRUE : FALSE;
     }
 
     BOOL IsSystemRenderPin(ULONG nPinId);

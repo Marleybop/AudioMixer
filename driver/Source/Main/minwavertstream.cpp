@@ -4,6 +4,7 @@
 #include "endpoints.h"
 #include "minwavert.h"
 #include "minwavertstream.h"
+#include "cable.h"
 #define MINWAVERTSTREAM_POOLTAG 'SRWM'
 
 #pragma warning (disable : 4127)
@@ -1181,6 +1182,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
             {
                 // Acquire stream resources
             }
+            if (m_pMiniport->m_DeviceType == eMicFeedDevice)
+            {
+                CableSetFeedRunning(FALSE);
+            }
             KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
             // Reset DMA
             m_llPacketCounter = 0;
@@ -1219,6 +1224,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
                 //
                 // Run -> Pause
                 //
+                if (m_pMiniport->m_DeviceType == eMicFeedDevice)
+                {
+                    CableSetFeedRunning(FALSE);
+                }
 
                 // Pause DMA
                 if (m_ulNotificationIntervalMs > 0)
@@ -1248,6 +1257,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
 
         case KSSTATE_RUN:
             // Start DMA
+            if (m_pMiniport->m_DeviceType == eMicFeedDevice)
+            {
+                CableSetFeedRunning(TRUE);
+            }
             LARGE_INTEGER ullPerfCounterTemp;
             ullPerfCounterTemp = KeQueryPerformanceCounter(&m_ullPerformanceCounterFrequency);
             m_ullLastDPCTimeStamp = m_ullDmaTimeStamp = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, ullPerfCounterTemp);
@@ -1364,11 +1377,8 @@ VOID CMiniportWaveRTStream::UpdatePosition
             m_bLastBufferRendered = TRUE;
         }
 
-        if (!g_DoNotCreateDataFiles)
-        {
-            // Read from buffer and write to a file.
-            ReadBytes(ByteDisplacement);
-        }
+        // Hand what was played to the mic feed's cable (ReadBytes ignores the other endpoints).
+        ReadBytes(ByteDisplacement);
     }
     
     // Increment the DMA position by the number of bytes displaced since the last
@@ -1397,7 +1407,7 @@ VOID CMiniportWaveRTStream::WriteBytes
 
 Routine Description:
 
-This function writes the audio buffer using a sine wave generator
+This function fills the capture buffer: AudioMixer's microphone records what was played into the mic feed.
 
 Arguments:
 
@@ -1406,6 +1416,7 @@ ByteDisplacement - # of bytes to process.
 --*/
 {
     ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
+    ULONGLONG streamPosition = m_ullLinearPosition;
 
     // Normally this will loop no more than once for a single wrap, but if
     // many bytes have been displaced then this may loops many times.
@@ -1413,7 +1424,8 @@ ByteDisplacement - # of bytes to process.
     {
         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
         
-        m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
+        CableRead(m_pDmaBuffer + bufferOffset, runWrite, streamPosition);
+        streamPosition += runWrite;
            	
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;
@@ -1430,7 +1442,8 @@ VOID CMiniportWaveRTStream::ReadBytes
 
 Routine Description:
 
-This function reads the audio buffer and saves the data in a file.
+This function consumes what the audio engine played. The mic feed passes it to the microphone through the cable; the
+channel endpoints discard it, because AudioMixer records them by loopback, before it reaches the driver.
 
 Arguments:
 
@@ -1438,14 +1451,21 @@ ByteDisplacement - # of bytes to process.
 
 --*/
 {
+    if (m_pMiniport->m_DeviceType != eMicFeedDevice)
+    {
+        return;
+    }
+
     ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
+    ULONGLONG streamPosition = m_ullLinearPosition;
 
     // Normally this will loop no more than once for a single wrap, but if
     // many bytes have been displaced then this may loops many times.
     while (ByteDisplacement > 0)
     {
         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
-        m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
+        CableWrite(m_pDmaBuffer + bufferOffset, runWrite, streamPosition);
+        streamPosition += runWrite;
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;
     }

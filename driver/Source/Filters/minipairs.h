@@ -71,29 +71,36 @@ PHYSICALCONNECTIONTABLE SpeakerTopologyPhysicalConnections[] =
     }
 };
 
-static
-ENDPOINT_MINIPAIR SpeakerMiniports =
-{
-    eSpeakerDevice,
-    L"TopologySpeaker",                                     // make sure this or the template name matches with KSNAME_TopologySpeaker in the inf's [Strings] section 
-    NULL,                                                   // optional template name
-    CreateMiniportTopologySimpleAudioSample,
-    &SpeakerTopoMiniportFilterDescriptor,
-    0, NULL,                                                // Interface properties
-    L"WaveSpeaker",                                         // make sure this or the template name matches with KSNAME_WaveSpeaker in the inf's [Strings] section
-    NULL,                                                   // optional template name
-    CreateMiniportWaveRTSimpleAudioSample,
-    &SpeakerWaveMiniportFilterDescriptor,
-    0,                                                      // Interface properties
-    NULL,
-    SPEAKER_DEVICE_MAX_CHANNELS,
-    SpeakerPinDeviceFormatsAndModes,
-    SIZEOF_ARRAY(SpeakerPinDeviceFormatsAndModes),
-    SpeakerTopologyPhysicalConnections,
-    SIZEOF_ARRAY(SpeakerTopologyPhysicalConnections),
-    ENDPOINT_NO_FLAGS,
+// One playback endpoint. The topology and wave names must match the INF's KSNAME_ strings.
+#define AM_RENDER_MINIPAIR(Pair, Type, TopoName, TopoFilter, WaveName, WaveFilter, MaxChannels, Formats)   \
+static                                                                              \
+ENDPOINT_MINIPAIR Pair =                                                            \
+{                                                                                   \
+    Type,                                                                           \
+    TopoName,                                                                       \
+    NULL,                                               /* optional template name */\
+    CreateMiniportTopologySimpleAudioSample,                                        \
+    &TopoFilter,                                                                    \
+    0, NULL,                                            /* Interface properties */  \
+    WaveName,                                                                       \
+    NULL,                                               /* optional template name */\
+    CreateMiniportWaveRTSimpleAudioSample,                                          \
+    &WaveFilter,                                                                    \
+    0,                                                  /* Interface properties */  \
+    NULL,                                                                           \
+    MaxChannels,                                                                    \
+    Formats,                                                                        \
+    SIZEOF_ARRAY(Formats),                                                          \
+    SpeakerTopologyPhysicalConnections,                                             \
+    SIZEOF_ARRAY(SpeakerTopologyPhysicalConnections),                               \
+    ENDPOINT_NO_FLAGS,                                                              \
 };
 
+AM_RENDER_MINIPAIR(GameMiniports,    eGameDevice,    L"TopologyGame",    GameTopoFilterDescriptor,    L"WaveGame",    SpeakerWaveMiniportFilterDescriptor, SPEAKER_DEVICE_MAX_CHANNELS, SpeakerPinDeviceFormatsAndModes)
+AM_RENDER_MINIPAIR(ChatMiniports,    eChatDevice,    L"TopologyChat",    ChatTopoFilterDescriptor,    L"WaveChat",    SpeakerWaveMiniportFilterDescriptor, SPEAKER_DEVICE_MAX_CHANNELS, SpeakerPinDeviceFormatsAndModes)
+AM_RENDER_MINIPAIR(MediaMiniports,   eMediaDevice,   L"TopologyMedia",   MediaTopoFilterDescriptor,   L"WaveMedia",   SpeakerWaveMiniportFilterDescriptor, SPEAKER_DEVICE_MAX_CHANNELS, SpeakerPinDeviceFormatsAndModes)
+AM_RENDER_MINIPAIR(AuxMiniports,     eAuxDevice,     L"TopologyAux",     AuxTopoFilterDescriptor,     L"WaveAux",     SpeakerWaveMiniportFilterDescriptor, SPEAKER_DEVICE_MAX_CHANNELS, SpeakerPinDeviceFormatsAndModes)
+AM_RENDER_MINIPAIR(MicFeedMiniports, eMicFeedDevice, L"TopologyMicFeed", MicFeedTopoFilterDescriptor, L"WaveMicFeed", MicFeedWaveMiniportFilterDescriptor, MICFEED_DEVICE_MAX_CHANNELS, MicFeedPinDeviceFormatsAndModes)
 //
 // Capture miniports.
 //
@@ -121,13 +128,13 @@ PHYSICALCONNECTIONTABLE MicArray1TopologyPhysicalConnections[] =
 static
 ENDPOINT_MINIPAIR MicArray1Miniports =
 {
-    eMicArrayDevice1,
-    L"TopologyMicArray1",                   // make sure this or the template name matches with KSNAME_TopologyMicArray1 in the inf's [Strings] section 
+    eMicDevice,
+    L"TopologyMic",                   // make sure this or the template name matches with KSNAME_TopologyMicArray1 in the inf's [Strings] section 
     NULL,                                   // optional template name
     CreateMicArrayMiniportTopology,
     &MicArray1TopoMiniportFilterDescriptor,
     0, NULL,                                // Interface properties
-    L"WaveMicArray1",                       // make sure this or the tempalte name matches with KSNAME_WaveMicArray1 in the inf's [Strings] section
+    L"WaveMic",                       // make sure this or the tempalte name matches with KSNAME_WaveMicArray1 in the inf's [Strings] section
     NULL,                                   // optional template name
     CreateMiniportWaveRTSimpleAudioSample,
     &MicArrayWaveMiniportFilterDescriptor,
@@ -150,7 +157,11 @@ ENDPOINT_MINIPAIR MicArray1Miniports =
 static
 PENDPOINT_MINIPAIR  g_RenderEndpoints[] = 
 {
-    &SpeakerMiniports,
+    &GameMiniports,
+    &ChatMiniports,
+    &MediaMiniports,
+    &AuxMiniports,
+    &MicFeedMiniports,
 };
 
 #define g_cRenderEndpoints  (SIZEOF_ARRAY(g_RenderEndpoints))
