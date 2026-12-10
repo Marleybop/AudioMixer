@@ -135,6 +135,19 @@ public class VoiceProcessorTests
     }
 
     [Fact]
+    public void Background_noise_reduction_uses_the_model_more_gently_when_ClearCast_is_off()
+    {
+        var suppressor = new HalfVolume(480);
+        var processor = new VoiceProcessor(48000, suppressor)
+        {
+            Sound = Voice(s => { s.NoiseCancelingState = new Effect(false, 0.9f); s.NoiseReductionState = new Effect(true, 0.8f); }),
+        };
+        processor.Process(new float[960]);
+        Assert.Equal(0.4f, suppressor.Strength, 0.0001f);
+        Assert.Equal(2, suppressor.Frames);
+    }
+
+    [Fact]
     public void Without_a_suppressor_noise_cancelling_is_reported_unavailable_and_skipped()
     {
         var processor = new VoiceProcessor(48000) { Sound = Voice(s => s.NoiseCancelingState = new Effect(true, 1)) };

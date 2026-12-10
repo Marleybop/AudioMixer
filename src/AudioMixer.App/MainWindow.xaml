@@ -662,9 +662,11 @@
                                 <StackPanel Visibility="{Binding IsPlayback, Converter={StaticResource BoolToVis}}">
                                     <Border Style="{StaticResource EffectBox}">
                                         <StackPanel>
-                                            <CheckBox Style="{StaticResource Switch}" Content="Spatial audio" IsChecked="{Binding SpatialOn}"/>
+                                            <CheckBox Style="{StaticResource Switch}" Content="Spatial audio" IsChecked="{Binding SpatialOn}" IsEnabled="{Binding SpatialAvailable}"/>
+                                            <TextBlock Style="{StaticResource EffectHint}" Text="Not in AudioMixer's engine yet: switch to Sonar in Settings to use it."
+                                                       Visibility="{Binding SpatialAvailable, Converter={StaticResource InvertVis}}"/>
                                             <TextBlock Style="{StaticResource EffectHint}" Text="Makes sound come from around you instead of inside your head."/>
-                                            <StackPanel IsEnabled="{Binding SpatialOn}">
+                                            <StackPanel IsEnabled="{Binding SpatialOn}" Visibility="{Binding SpatialAvailable, Converter={StaticResource BoolToVis}}">
                                                 <ListBox Style="{StaticResource Options}" Margin="0,10,0,0" ItemsSource="{x:Static vm:ChannelSoundViewModel.SpatialModeOptions}"
                                                          SelectedValue="{Binding SpatialMode}" AutomationProperties.Name="Spatial audio mode"/>
                                                 <DockPanel Margin="0,10,0,0">
@@ -716,7 +718,9 @@
                                 <StackPanel Visibility="{Binding IsVoice, Converter={StaticResource BoolToVis}}">
                                     <Border Style="{StaticResource EffectBox}">
                                         <StackPanel>
-                                            <CheckBox Style="{StaticResource Switch}" Content="ClearCast AI noise cancelling" IsChecked="{Binding NoiseCancelOn}"/>
+                                            <CheckBox Style="{StaticResource Switch}" Content="ClearCast AI noise cancelling" IsChecked="{Binding NoiseCancelOn}" IsEnabled="{Binding NoiseCancelAvailable}"/>
+                                            <TextBlock Style="{StaticResource EffectHint}" Text="AudioMixer's noise cancelling isn't installed (tools/build-native.ps1)."
+                                                       Visibility="{Binding NoiseCancelAvailable, Converter={StaticResource InvertVis}}"/>
                                             <TextBlock Style="{StaticResource EffectHint}" Text="Removes everything that isn't a voice, including echo and room sound."/>
                                             <StackPanel IsEnabled="{Binding NoiseCancelOn}">
                                                 <DockPanel Margin="0,10,0,0">
@@ -738,7 +742,8 @@
                                             <CheckBox Style="{StaticResource Switch}" Content="Background" IsChecked="{Binding NoiseReductionOn}" FontWeight="Normal" Margin="0,8,0,0"/>
                                             <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding NoiseReductionLevel}" Maximum="100" SmallChange="5" IsEnabled="{Binding NoiseReductionOn}"
                                                         AutomationProperties.Name="Background noise reduction"/>
-                                            <CheckBox Style="{StaticResource Switch}" Content="Impact" IsChecked="{Binding ImpactReductionOn}" FontWeight="Normal" Margin="0,10,0,0"/>
+                                            <CheckBox Style="{StaticResource Switch}" Content="Impact" IsChecked="{Binding ImpactReductionOn}" FontWeight="Normal" Margin="0,10,0,0"
+                                                      IsEnabled="{Binding ImpactReductionAvailable}" ToolTip="Not in AudioMixer's engine yet"/>
                                             <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding ImpactReductionLevel}" Maximum="100" SmallChange="5" IsEnabled="{Binding ImpactReductionOn}"
                                                         AutomationProperties.Name="Impact noise reduction"/>
                                         </StackPanel>

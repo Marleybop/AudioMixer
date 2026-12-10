@@ -121,9 +121,11 @@ public sealed class VoiceProcessor : IDisposable
         if (!_active)
             return;
         var s = sound!;
-        _suppressorOn = _suppressor is not null && s.NoiseCancelingState.Enabled;
+        // ClearCast, or else the classic background noise reduction, which the same model does more gently.
+        var clearCast = s.NoiseCancelingState.Enabled;
+        _suppressorOn = _suppressor is not null && (clearCast || s.NoiseReductionState.Enabled);
         if (_suppressorOn)
-            _suppressor!.SetStrength(s.NoiseCancelingState.Value);
+            _suppressor!.SetStrength(clearCast ? s.NoiseCancelingState.Value : 0.5f * s.NoiseReductionState.Value);
         _gateOn = s.NoiseGateState.Enabled || s.AutomaticNoiseGateState.Enabled;
         _gate.Automatic = s.AutomaticNoiseGateState.Enabled;
         _gate.ThresholdDb = Math.Clamp(s.NoiseGateState.Value, -60, -10);

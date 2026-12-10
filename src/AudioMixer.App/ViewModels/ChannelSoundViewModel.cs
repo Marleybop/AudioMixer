@@ -47,6 +47,30 @@ public sealed partial class ChannelSoundViewModel : ObservableObject
     public bool IsPlayback => !IsVoice;
     public bool IsMic => Channel == Channel.Mic;
 
+    // ---- What the active engine can do ----
+
+    bool _onOwnEngine;
+    bool _engineCanCancelNoise;
+
+    /// <summary>Tells the page which engine plays the channels, so effects it can't do yet are shown as such.</summary>
+    public void SetEngine(bool ownEngine, bool canCancelNoise)
+    {
+        _onOwnEngine = ownEngine;
+        _engineCanCancelNoise = canCancelNoise;
+        OnPropertyChanged(nameof(SpatialAvailable));
+        OnPropertyChanged(nameof(ImpactReductionAvailable));
+        OnPropertyChanged(nameof(NoiseCancelAvailable));
+    }
+
+    /// <summary>Spatial audio isn't in AudioMixer's engine yet.</summary>
+    public bool SpatialAvailable => !_onOwnEngine;
+
+    /// <summary>Impact (keystroke) reduction isn't in AudioMixer's engine yet.</summary>
+    public bool ImpactReductionAvailable => !_onOwnEngine;
+
+    /// <summary>AudioMixer's engine needs its noise-cancelling library (tools/build-native.ps1).</summary>
+    public bool NoiseCancelAvailable => !_onOwnEngine || _engineCanCancelNoise;
+
     public ObservableCollection<EqBandEditViewModel> Bands { get; } = [];
 
     /// <summary>A short confirmation for the user (shown as a toast).</summary>

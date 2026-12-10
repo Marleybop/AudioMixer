@@ -121,6 +121,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             UpdateActivation();
             ApplyAllSounds();
+            foreach (var sound in Sounds)
+                sound.SetEngine(_host.UsingOwnEngine, _host.Engine?.CanCancelNoise ?? false);
             // Sonar and our engine keep their own volumes and ChatMix: show and apply the active one's.
             foreach (var strip in _allStrips)
                 strip.Refresh();
@@ -169,6 +171,7 @@ public sealed partial class MainViewModel : ObservableObject
                 (channel, settings) => Try(() => _host.Channels?.ApplySound(channel, settings)), () => Restart(_soundSave));
             sound.Notice += (_, text) => Toast(text);
             strip.Sound = sound;
+            sound.SetEngine(_host.UsingOwnEngine, _host.Engine?.CanCancelNoise ?? false);
             Sounds.Add(sound);
         }
         SelectedSound = Sounds.FirstOrDefault();
