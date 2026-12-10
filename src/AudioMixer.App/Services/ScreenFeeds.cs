@@ -1,4 +1,5 @@
 using System.Windows.Threading;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Stats;
 using AudioMixer.Core.Weather;
 
@@ -129,8 +130,9 @@ public sealed class ScreenFeeds : IDisposable
             LastWeather = report;
             WeatherChanged?.Invoke(this, (report, null));
         }
-        catch (Exception) when (!cancel.IsCancellationRequested)
+        catch (Exception e) when (!cancel.IsCancellationRequested)
         {
+            Log.Warn("Couldn't get the weather", e);
             // Keep showing the last report for a while; after an hour it's too old to pass off as now.
             if (LastWeather is { } last && DateTime.UtcNow - last.FetchedUtc < TimeSpan.FromHours(1))
                 return;
@@ -157,7 +159,7 @@ public sealed class ScreenFeeds : IDisposable
                     StatsChanged?.Invoke(this, stats);
             });
         }
-        catch (Exception) { }
+        catch (Exception e) { Log.Warn("Couldn't read the PC stats", e); }
         finally
         {
             _reading = false;

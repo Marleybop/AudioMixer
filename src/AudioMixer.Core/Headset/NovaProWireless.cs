@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AudioMixer.Core.Diagnostics;
 using HidSharp;
 
 namespace AudioMixer.Core.Headset;
@@ -87,8 +88,9 @@ public sealed class NovaProWireless : IDisposable
                     HandleReport(buffer.AsSpan(0, n).ToArray());
             }
         }
-        catch (Exception) when (!_cts.IsCancellationRequested)
+        catch (Exception e) when (!_cts.IsCancellationRequested)
         {
+            Log.Warn("Lost the base station", e);
             Disconnect();
         }
         catch (Exception)
@@ -141,7 +143,7 @@ public sealed class NovaProWireless : IDisposable
     async Task RefreshStatus()
     {
         try { await QueryAsync(NovaProProtocol.WirelessSettings); }
-        catch (Exception) { }
+        catch (Exception e) { Log.Warn("Couldn't read the headset status", e); }
     }
 
     async Task PollLoop()

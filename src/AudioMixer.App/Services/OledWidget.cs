@@ -1,10 +1,11 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media;
 using System.Windows.Threading;
+using System.Windows;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Headset;
 
 namespace AudioMixer.App.Services;
@@ -254,7 +255,7 @@ public sealed partial class OledWidget
         Task.Run(() =>
         {
             try { _headset.DrawOled(frame); }
-            catch (Exception) { }
+            catch (Exception e) { Log.Warn("Couldn't draw on the base station screen", e); }
             finally { _sending = false; }
         });
     }

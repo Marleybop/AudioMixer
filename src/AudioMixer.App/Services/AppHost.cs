@@ -1,5 +1,6 @@
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Routing;
 using AudioMixer.Core.Sonar;
@@ -81,8 +82,9 @@ public sealed class AppHost : IDisposable
             Headset.SetSonarPresent(enabled);
             Headset.SetSoftwareChatMix(enabled && Config.ChatMixEnabled);
         }
-        catch (Exception)
+        catch (Exception e)
         {
+            Log.Warn("Couldn't tell the base station about ChatMix", e);
             // Not fatal: routing still works, only the dial won't report ChatMix.
         }
     }

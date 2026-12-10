@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using AudioMixer.Core.Diagnostics;
 
 namespace AudioMixer.Core.Sonar;
 
@@ -68,6 +69,7 @@ public sealed class SonarEngine : IDisposable
         catch (Exception e)
         {
             error = $"Failed to open Sonar APO API: {e.Message}";
+            Log.Warn("Couldn't open the Sonar APO API", e);
             return null;
         }
     }
