@@ -31,6 +31,23 @@ public sealed class AppConfigTests : IDisposable
     }
 
     [Fact]
+    public void Clone_is_a_deep_copy_with_every_setting()
+    {
+        var config = new AppConfig { ChatMixEnabled = false, DefaultPlaybackChannel = Core.Sonar.Channel.Media };
+        config.Blocked.Add(new DeviceRef("id", "Controller"));
+        config.Headset.ScreenSleepMinutes = 15;
+
+        var copy = config.Clone();
+        copy.Blocked.Clear();
+        copy.Headset.ScreenSleepMinutes = 0;
+
+        Assert.False(copy.ChatMixEnabled);
+        Assert.Equal(Core.Sonar.Channel.Media, copy.DefaultPlaybackChannel);
+        Assert.Single(config.Blocked);
+        Assert.Equal(15, config.Headset.ScreenSleepMinutes);
+    }
+
+    [Fact]
     public void Corrupt_file_is_kept_aside_and_defaults_are_used()
     {
         File.WriteAllText(ConfigPath, "{ not json");

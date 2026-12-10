@@ -21,6 +21,13 @@ version can change how things work.
 - **Security:** the CPU temperature setup, which runs as administrator, wrote its scheduled-task file to your Temp folder before
   registering it, so another program running as you could have swapped the file and had its own command run as administrator. The
   file now goes in the admin-only install folder.
+- The window could stall on base station changes and EQ drags: every write to the base station waited out the device's gap
+  between commands on the calling thread. Writes now go through one background queue, in order. A hung call into Sonar's audio
+  engine now gives up after 2 seconds instead of freezing the window.
+- A base station reply could be missed when two reads of the same thing overlapped, so a read timed out with the answer already
+  there.
+- Saving settings rebuilt them from what the window shows, so any setting the window doesn't show was reset. It now changes only
+  what the window edits.
 
 ## [0.1.0] - 2026-10-19
 

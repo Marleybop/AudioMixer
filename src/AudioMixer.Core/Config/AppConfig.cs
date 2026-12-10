@@ -55,6 +55,9 @@ public sealed class AppConfig
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AudioMixer", "config.json");
 
+    /// <summary>A deep copy, so a change can be built up and handed over in one go without losing settings it doesn't touch.</summary>
+    public AppConfig Clone() => JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this, Json), Json)!;
+
     public static AppConfig Load(string? path = null)
     {
         path ??= DefaultPath;

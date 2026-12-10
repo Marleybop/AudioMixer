@@ -120,11 +120,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             UpdateActivation();
             ApplyAllSounds();
-            if (host.Router is { } router)
-                router.StateChanged += (_, s) => _ui.BeginInvoke(() => UpdateRoute(s));
+            WatchRouter(host.Router);
         });
-        if (host.Router is { } router)
-            router.StateChanged += (_, s) => _ui.BeginInvoke(() => UpdateRoute(s));
+        WatchRouter(host.Router);
 
         BaseStationConnected = host.Headset.IsConnected;
         if (BaseStationConnected)
@@ -370,6 +368,17 @@ public sealed partial class MainViewModel : ObservableObject
         {
             _lowBatteryNotified = false;
         }
+    }
+
+    Router? _watchedRouter;
+
+    /// <summary>Follows the router's state. Each router (one per take-over) is watched once, however often this is called.</summary>
+    void WatchRouter(Router? router)
+    {
+        if (router is null || ReferenceEquals(router, _watchedRouter))
+            return;
+        _watchedRouter = router;
+        router.StateChanged += (_, s) => _ui.BeginInvoke(() => UpdateRoute(s));
     }
 
     void UpdateRoute(RouteState? s)
@@ -939,33 +948,32 @@ public sealed partial class MainViewModel : ObservableObject
 
     void SaveConfig()
     {
+        // Start from a copy of what's saved and overwrite only what this window edits, so a setting it doesn't show
+        // (or one added later) is kept rather than reset to its default.
         var old = _host.Config;
-        var config = new AppConfig
-        {
-            OutputPriority = OutputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList(),
-            InputPriority = InputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList(),
-            Blocked = OutputDevices.Concat(InputDevices).Where(d => d.Blocked).Select(d => new DeviceRef(d.Id, d.Name))
-                .Concat(old.Blocked.Where(b => OutputDevices.Concat(InputDevices).All(d => d.Id != b.Id)))
-                .ToList(),
-            ManageWindowsDefaults = ManageWindowsDefaults,
-            DefaultPlaybackChannel = old.DefaultPlaybackChannel,
-            ChatMixEnabled = ChatMixEnabled,
-            MixerChannels = ChannelToggles.Where(t => t.IsShown).Select(t => t.Channel).ToList(),
-            Headset = new HeadsetConfig
-            {
-                LowBatteryWarningPercent = LowBatteryWarning,
-                Screen = ScreenMode.ToString(),
-                ScreenImage = SelectedScreenImage,
-                ScreenSleepMinutes = ScreenSleepMinutes,
-                WeatherPlace = WeatherPlace,
-                WeatherFahrenheit = WeatherFahrenheit,
-                WeatherAnimated = WeatherAnimated,
-                CpuTemperature = CpuTemperature,
-                ClockFormat = ClockFormat,
-                ClockSeconds = ClockSeconds,
-            },
-            Channels = old.Channels,
-        };
+        var config = old.Clone();
+        var devices = OutputDevices.Concat(InputDevices).ToList();
+        config.OutputPriority = OutputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList();
+        config.InputPriority = InputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList();
+        config.Blocked = devices.Where(d => d.Blocked).Select(d => new DeviceRef(d.Id, d.Name))
+            .Concat(old.Blocked.Where(b => devices.All(d => d.Id != b.Id))) // blocked devices that aren't plugged in now
+            .ToList();
+        config.ManageWindowsDefaults = ManageWindowsDefaults;
+        config.ChatMixEnabled = ChatMixEnabled;
+        config.MixerChannels = ChannelToggles.Where(t => t.IsShown).Select(t => t.Channel).ToList();
+        var headset = config.Headset;
+        headset.LowBatteryWarningPercent = LowBatteryWarning;
+        headset.Screen = ScreenMode.ToString();
+        headset.ScreenImage = SelectedScreenImage;
+        headset.ScreenSleepMinutes = ScreenSleepMinutes;
+        headset.WeatherPlace = WeatherPlace;
+        headset.WeatherFahrenheit = WeatherFahrenheit;
+        headset.WeatherAnimated = WeatherAnimated;
+        headset.CpuTemperature = CpuTemperature;
+        headset.ClockFormat = ClockFormat;
+        headset.ClockSeconds = ClockSeconds;
+        // The channel settings are edited in place by the channel pages: keep the same objects, not copies.
+        config.Channels = old.Channels;
         _host.SaveConfig(config);
         if (_host.Sonar is { } sonar && IsActive)
             Try(() => sonar.SetChatMixBalance(config.ChatMixEnabled ? (float)(ChatMix / 100) : 0));

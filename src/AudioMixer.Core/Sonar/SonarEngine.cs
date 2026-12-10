@@ -31,6 +31,8 @@ public sealed class SonarEngine : IDisposable
         @"C:\Program Files\SteelSeries\GG\apps\sonar\driver\apoDriverPackage\Sonar.APOAPI.dll",
     ];
 
+    static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(2);
+
     readonly BlockingCollection<Action> _queue = new();
     readonly Thread _thread;
     readonly Dictionary<Channel, IApoBasicControl> _controls = new();
@@ -291,6 +293,9 @@ public sealed class SonarEngine : IDisposable
             try { tcs.SetResult(func()); }
             catch (Exception e) { tcs.SetException(e); }
         });
+        // A hung call into the APO must not hang the caller (often the UI thread) with it.
+        if (!tcs.Task.Wait(CallTimeout))
+            throw new TimeoutException("The Sonar APO didn't answer in time.");
         return tcs.Task.GetAwaiter().GetResult();
     }
 
