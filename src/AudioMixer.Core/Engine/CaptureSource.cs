@@ -9,7 +9,9 @@ namespace AudioMixer.Core.Engine;
 /// <param name="Loopback">Capture what plays on a playback endpoint (a channel's virtual device) rather than record.</param>
 /// <param name="EchoReference">For a mic: open it for calls with Windows' echo cancelling against this playback device.</param>
 /// <param name="Voice">For a mic: the voice chain (noise cancelling, gate, EQ, compressor), run on the capture thread.</param>
-public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReference = null, VoiceProcessor? Voice = null);
+/// <param name="Spatial">For a playback channel: spatial audio, which needs the channel's surround channels before they're folded down.</param>
+public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReference = null, VoiceProcessor? Voice = null,
+    SpatialRenderer? Spatial = null);
 
 /// <summary>
 /// Captures one endpoint and fills a stereo ring at the output's sample rate. For a playback endpoint (a channel's
@@ -20,6 +22,7 @@ public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReferen
 public sealed class CaptureSource : IDisposable
 {
     const string MmcssTask = "Pro Audio";
+    const int CaptureBufferMs = 20;
 
     readonly WasapiRecorder _recorder;
     readonly WaveFormat _format;
@@ -28,7 +31,10 @@ public sealed class CaptureSource : IDisposable
     float[] _stereo = [];
     float[] _resampled = [];
     float[] _mono = [];
+    float[] _surround = [];
+    readonly int _resampleChannels;
     readonly VoiceProcessor? _voice;
+    readonly SpatialRenderer? _spatial;
     int _stopped;
 
     public CaptureSource(MMDevice device, int outputSampleRate, CaptureOptions options)
@@ -36,13 +42,25 @@ public sealed class CaptureSource : IDisposable
         DeviceId = device.ID;
         OutputSampleRate = outputSampleRate;
         _voice = options.Voice;
+        _spatial = options.Spatial;
         var builder = new WasapiRecorderBuilder()
             .WithDevice(device)
             .WithSharedMode()
             .WithEventSync()
+            .WithBufferLength(CaptureBufferMs) // the default 100 ms makes loopback deliver in big, late chunks
             .WithMmcssThreadPriority(MmcssTask);
         if (options.Loopback)
             builder = builder.WithLoopbackCapture();
+        if (options.Loopback)
+        {
+            // Loopback hears through Windows' mute on the device (its volume it does follow), so follow the mute here: the
+            // Volume Mixer's mute on a channel then works the same as with Sonar.
+            // Its own device object: the caller's is released once this is set up.
+            _volumeEnumerator = new MMDeviceEnumerator();
+            _volumeDevice = _volumeEnumerator.GetDevice(device.ID);
+            _endpointVolume = _volumeDevice.AudioEndpointVolume;
+            _endpointMuted = _endpointVolume.Mute;
+        }
         if (options.EchoReference is { } reference)
             // Windows' echo cancelling only runs on a mic opened for calls; it takes out what plays on the reference.
             builder = builder.WithCommunicationsMode().WithEchoCancellationReferenceEndpoint(reference);
@@ -60,6 +78,9 @@ public sealed class CaptureSource : IDisposable
             _resampler.SetRates(_format.SampleRate, outputSampleRate);
         }
 
+        // With spatial audio the surround channels are resampled as they are (Steam Audio runs at the output's rate);
+        // otherwise they're folded to stereo first, which is cheaper.
+        _resampleChannels = _spatial is not null ? _format.Channels : 2;
         Ring = new AudioRing(MixBus.Channels, outputSampleRate); // one second
         _recorder.DataAvailable += OnData;
         _recorder.RecordingStopped += (_, e) => OnStopped(e.Exception);
@@ -74,13 +95,42 @@ public sealed class CaptureSource : IDisposable
 
     public AudioRing Ring { get; }
 
+    /// <summary>The capture's own buffer latency, as the device granted it.</summary>
+    public string Describe() => $"{_format.SampleRate} Hz {_format.Channels} ch, {_recorder.LatencyMilliseconds} ms buffer" +
+        (_resampler is null ? "" : $", resampled to {OutputSampleRate} Hz");
+
     /// <summary>Raised once if capture stops on its own (device removed, disabled or its format changed).</summary>
     public event EventHandler<Exception?>? Stopped;
 
     public void Start() => _recorder.StartRecording();
 
+    // The capture callback runs under this lock, and Dispose takes it to mark the source closed: once Dispose returns, no
+    // callback is still running or will run, so the native noise-cancelling and spatial objects it used can be freed.
+    readonly object _gate = new();
+    bool _closed;
+    readonly MMDeviceEnumerator? _volumeEnumerator;
+    readonly MMDevice? _volumeDevice;
+    readonly AudioEndpointVolume? _endpointVolume;
+    bool _endpointMuted;
+    int _packets;
+
     void OnData(ReadOnlySpan<byte> data, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)
     {
+        lock (_gate)
+        {
+            if (!_closed)
+                Process(data, flags);
+        }
+    }
+
+    void Process(ReadOnlySpan<byte> data, AudioClientBufferFlags flags)
+    {
+        // Read the device's mute every 10 packets (about every 100 ms); cheap, and needs no notification thread.
+        if (_endpointVolume is not null && ++_packets % 10 == 0)
+        {
+            try { _endpointMuted = _endpointVolume.Mute; }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
         var channels = _format.Channels;
         var sampleCount = data.Length / (_format.BitsPerSample / 8);
         var frames = sampleCount / channels;
@@ -89,31 +139,45 @@ public sealed class CaptureSource : IDisposable
         Grow(ref _samples, sampleCount);
         Grow(ref _stereo, frames * 2);
 
-        if ((flags & AudioClientBufferFlags.Silent) != 0)
-            Array.Clear(_stereo, 0, frames * 2);
+        var samples = _samples.AsSpan(0, frames * channels);
+        if ((flags & AudioClientBufferFlags.Silent) != 0 || _endpointMuted)
+            samples.Clear();
         else
-        {
             SampleConverter.ToFloat(data, _format, _samples);
-            Downmix.ToStereo(_samples.AsSpan(0, frames * channels), channels, _stereo);
-        }
 
-        if (_resampler is null)
+        if (_spatial is null)
         {
-            Deliver(_stereo.AsSpan(0, frames * 2));
+            Downmix.ToStereo(samples, channels, _stereo);
+            Deliver(Resample(_stereo.AsSpan(0, frames * 2), 2));
             return;
         }
-        var input = _resampler.ResamplePrepare(frames, 2, out var inBuffer);
-        _stereo.AsSpan(0, input * 2).CopyTo(inBuffer);
+        var surround = Resample(samples, channels);
+        var outFrames = surround.Length / channels;
+        Grow(ref _surround, outFrames * 2);
+        var stereo = _surround.AsSpan(0, outFrames * 2);
+        if (!_spatial.Render(surround, channels, stereo))
+            Downmix.ToStereo(surround, channels, stereo);
+        Deliver(stereo);
+    }
+
+    /// <summary>Converts to the output's rate (or returns the input when it's already there).</summary>
+    Span<float> Resample(Span<float> input, int channels)
+    {
+        if (_resampler is null)
+            return input;
+        var frames = input.Length / channels;
+        var take = _resampler.ResamplePrepare(frames, channels, out var inBuffer);
+        input[..(take * channels)].CopyTo(inBuffer);
         var maxOut = (int)Math.Ceiling(frames * (double)OutputSampleRate / _format.SampleRate) + 16;
-        Grow(ref _resampled, maxOut * 2);
-        var produced = _resampler.ResampleOut(_resampled, input, maxOut, 2);
-        Deliver(_resampled.AsSpan(0, produced * 2));
+        Grow(ref _resampled, maxOut * channels);
+        var produced = _resampler.ResampleOut(_resampled, take, maxOut, channels);
+        return _resampled.AsSpan(0, produced * channels);
     }
 
     /// <summary>Runs the voice chain, if any, on the mono mix of the two channels, then hands the audio over.</summary>
     void Deliver(Span<float> stereo)
     {
-        if (_voice is not null)
+        if (_voice?.Prepare() == true)
         {
             var frames = stereo.Length / 2;
             Grow(ref _mono, frames);
@@ -146,6 +210,11 @@ public sealed class CaptureSource : IDisposable
     public void Dispose()
     {
         Interlocked.Exchange(ref _stopped, 1);
+        lock (_gate)
+            _closed = true;
+        _endpointVolume?.Dispose();
+        _volumeDevice?.Dispose();
+        _volumeEnumerator?.Dispose();
         try { _recorder.StopRecording(); }
         catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
         _recorder.Dispose();

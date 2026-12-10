@@ -215,14 +215,15 @@ public sealed class SoundSettings
     public static bool IsVoice(Channel channel) => channel is Channel.Chat or Channel.Mic;
 
     /// <summary>
-    /// The playback boosts as the fixed filters they are inside Sonar: bass 80 Hz, voice 2 kHz, treble 8 kHz, each a
-    /// peaking band whose gain is the boost in dB. Empty when the EQ is off (Sonar applies them with the EQ).
+    /// The playback boosts as the fixed filters they are inside Sonar: bass 80 Hz, voice 2 kHz, treble 8 kHz, each a wide
+    /// peaking band whose gain is the boost in dB. The widths (Q 0.71, 0.5, 0.6) are fitted to Sonar's measured response
+    /// (within 0.2 dB; see notes/FINDINGS.md). Empty when the EQ is off (Sonar applies them with the EQ).
     /// </summary>
     public IReadOnlyList<EqFilter> BoostFilters() => !ParametricEQ.Enabled ? [] :
     [
-        new EqFilter(BassBoostState.Enabled, 80, FilterType.Peaking, BassBoostState.Value, 2.0f),
-        new EqFilter(VoiceClarityState.Enabled, 2000, FilterType.Peaking, VoiceClarityState.Value, 2.87f),
-        new EqFilter(TrebleBoostState.Enabled, 8000, FilterType.Peaking, TrebleBoostState.Value, 2.0f),
+        new EqFilter(BassBoostState.Enabled, 80, FilterType.Peaking, BassBoostState.Value, 0.71f),
+        new EqFilter(VoiceClarityState.Enabled, 2000, FilterType.Peaking, VoiceClarityState.Value, 0.5f),
+        new EqFilter(TrebleBoostState.Enabled, 8000, FilterType.Peaking, TrebleBoostState.Value, 0.6f),
     ];
 
     /// <summary>Sonar's "Flat" for a channel: no effects and a flat EQ.</summary>

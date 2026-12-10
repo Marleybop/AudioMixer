@@ -103,6 +103,17 @@ public class VoiceProcessorTests
     }
 
     [Fact]
+    public void Says_when_it_would_change_nothing_so_stereo_can_stay_stereo()
+    {
+        var processor = new VoiceProcessor(48000) { Sound = Voice(_ => { }) };
+        Assert.False(processor.Prepare());
+        processor.Sound = Voice(s => s.VolumeStabilizerState = new Effect(true, 0.5f));
+        Assert.True(processor.Prepare());
+        processor.Sound = Voice(s => s.ParametricEQ.Filters[0] = new EqFilter(true, 1000, FilterType.Peaking, 3, 1));
+        Assert.True(processor.Prepare());
+    }
+
+    [Fact]
     public void Flat_settings_pass_the_voice_through()
     {
         var processor = new VoiceProcessor(48000) { Sound = Voice(_ => { }) };
@@ -132,6 +143,19 @@ public class VoiceProcessorTests
         var processor = new VoiceProcessor(48000, suppressor) { Sound = Voice(s => s.NoiseCancelingState = new Effect(true, 0.5f)) };
         processor.Process(new float[480]);
         Assert.Equal(0.5f, suppressor.Strength);
+    }
+
+    [Fact]
+    public void Background_noise_reduction_uses_the_model_more_gently_when_ClearCast_is_off()
+    {
+        var suppressor = new HalfVolume(480);
+        var processor = new VoiceProcessor(48000, suppressor)
+        {
+            Sound = Voice(s => { s.NoiseCancelingState = new Effect(false, 0.9f); s.NoiseReductionState = new Effect(true, 0.8f); }),
+        };
+        processor.Process(new float[960]);
+        Assert.Equal(0.4f, suppressor.Strength, 0.0001f);
+        Assert.Equal(2, suppressor.Frames);
     }
 
     [Fact]

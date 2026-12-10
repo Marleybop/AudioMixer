@@ -46,6 +46,10 @@ public sealed class OutputDevice : IDisposable
 
     public MixBus Bus { get; }
 
+    /// <summary>What the device granted: buffer latency and whether low-latency shared mode is on (or why not).</summary>
+    public string Describe() => $"{Name}: {_player.LatencyMilliseconds} ms buffer, " +
+        (_player.LowLatencyActive ? "low-latency mode" : $"standard mode ({_player.LowLatencyUnavailableReason ?? "not requested"})");
+
     public int SampleRate => Bus.SampleRate;
 
     /// <summary>Raised once if playback stops on its own (device removed, disabled or its format changed).</summary>

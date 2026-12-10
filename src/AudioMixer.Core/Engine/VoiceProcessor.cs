@@ -38,6 +38,7 @@ public sealed class VoiceProcessor : IDisposable
     SoundSettings? _sound;
     SoundSettings? _applied;
     bool _gateOn, _compressorOn, _suppressorOn, _active;
+    bool _working; // on, and at least one effect changes the sound
 
     /// <param name="suppressor">AI noise cancelling, if available (its sample rate must match).</param>
     public VoiceProcessor(double sampleRate, INoiseSuppressor? suppressor = null)
@@ -70,12 +71,24 @@ public sealed class VoiceProcessor : IDisposable
     public Compressor Compressor => _compressor;
 
     /// <summary>Processes mono samples in place. Call from one thread.</summary>
+    /// <summary>
+    /// Takes up any new settings and says whether the chain will change the sound at all. When it won't, the caller can
+    /// skip folding to mono (so a Chat channel with its voice effects off keeps its stereo).
+    /// </summary>
+    public bool Prepare()
+    {
+        var sound = Volatile.Read(ref _sound);
+        if (!ReferenceEquals(sound, _applied))
+            Apply(sound);
+        return _working;
+    }
+
     public void Process(Span<float> mono)
     {
         var sound = Volatile.Read(ref _sound);
         if (!ReferenceEquals(sound, _applied))
             Apply(sound);
-        if (!_active)
+        if (!_working)
             return;
 
         // A broken device can deliver NaN or infinity; one of those would poison every filter after it.
@@ -119,11 +132,16 @@ public sealed class VoiceProcessor : IDisposable
         _applied = sound;
         _active = sound is { GlobalEnableState: true };
         if (!_active)
+        {
+            _working = false;
             return;
+        }
         var s = sound!;
-        _suppressorOn = _suppressor is not null && s.NoiseCancelingState.Enabled;
+        // ClearCast, or else the classic background noise reduction, which the same model does more gently.
+        var clearCast = s.NoiseCancelingState.Enabled;
+        _suppressorOn = _suppressor is not null && (clearCast || s.NoiseReductionState.Enabled);
         if (_suppressorOn)
-            _suppressor!.SetStrength(s.NoiseCancelingState.Value);
+            _suppressor!.SetStrength(clearCast ? s.NoiseCancelingState.Value : 0.5f * s.NoiseReductionState.Value);
         _gateOn = s.NoiseGateState.Enabled || s.AutomaticNoiseGateState.Enabled;
         _gate.Automatic = s.AutomaticNoiseGateState.Enabled;
         _gate.ThresholdDb = Math.Clamp(s.NoiseGateState.Value, -60, -10);
@@ -138,6 +156,7 @@ public sealed class VoiceProcessor : IDisposable
                 ? BiquadCoefficients.For(f.Type, f.Frequency, f.QFactor, f.Gain, _sampleRate)
                 : BiquadCoefficients.Identity;
         }
+        _working = _suppressorOn || _gateOn || _compressorOn || _eq.Any(b => !b.Coefficients.IsIdentity);
     }
 
     public void Dispose() => _suppressor?.Dispose();

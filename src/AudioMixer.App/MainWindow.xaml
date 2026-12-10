@@ -662,23 +662,31 @@
                                 <StackPanel Visibility="{Binding IsPlayback, Converter={StaticResource BoolToVis}}">
                                     <Border Style="{StaticResource EffectBox}">
                                         <StackPanel>
-                                            <CheckBox Style="{StaticResource Switch}" Content="Spatial audio" IsChecked="{Binding SpatialOn}"/>
+                                            <CheckBox Style="{StaticResource Switch}" Content="Spatial audio" IsChecked="{Binding SpatialOn}" IsEnabled="{Binding SpatialAvailable}"/>
+                                            <TextBlock Style="{StaticResource EffectHint}" Text="AudioMixer's spatial audio (Steam Audio) isn't installed (tools/build-native.ps1)."
+                                                       Visibility="{Binding SpatialAvailable, Converter={StaticResource InvertVis}}"/>
                                             <TextBlock Style="{StaticResource EffectHint}" Text="Makes sound come from around you instead of inside your head."/>
-                                            <StackPanel IsEnabled="{Binding SpatialOn}">
+                                            <StackPanel IsEnabled="{Binding SpatialOn}" Visibility="{Binding SpatialAvailable, Converter={StaticResource BoolToVis}}">
                                                 <ListBox Style="{StaticResource Options}" Margin="0,10,0,0" ItemsSource="{x:Static vm:ChannelSoundViewModel.SpatialModeOptions}"
-                                                         SelectedValue="{Binding SpatialMode}" AutomationProperties.Name="Spatial audio mode"/>
+                                                         SelectedValue="{Binding SpatialMode}" AutomationProperties.Name="Spatial audio mode"
+                                                         IsEnabled="{Binding SpatialExtrasAvailable}"/>
                                                 <DockPanel Margin="0,10,0,0">
                                                     <TextBlock DockPanel.Dock="Right" Text="Immersion" Style="{StaticResource Label}" FontSize="12"/>
                                                     <TextBlock Text="Performance" Style="{StaticResource Label}" FontSize="12"/>
                                                 </DockPanel>
                                                 <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding SpatialTuning}" Minimum="-12" Maximum="0" SmallChange="0.5" ResetValue="-6"
                                                             AutomationProperties.Name="Spatial tuning, performance to immersion"/>
-                                                <DockPanel Margin="0,10,0,0">
-                                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Mono}" Text="{Binding SpatialDistance, StringFormat={}{0:0}%}"/>
-                                                    <TextBlock Text="Distance" Style="{StaticResource Label}" FontSize="12"/>
-                                                </DockPanel>
-                                                <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding SpatialDistance}" Maximum="100" SmallChange="5" ResetValue="100"
-                                                            AutomationProperties.Name="Speaker distance"/>
+                                                <StackPanel IsEnabled="{Binding SpatialExtrasAvailable}">
+                                                    <DockPanel Margin="0,10,0,0">
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Mono}" Text="{Binding SpatialDistance, StringFormat={}{0:0}%}"/>
+                                                        <TextBlock Text="Distance" Style="{StaticResource Label}" FontSize="12"/>
+                                                    </DockPanel>
+                                                    <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding SpatialDistance}" Maximum="100" SmallChange="5" ResetValue="100"
+                                                                AutomationProperties.Name="Speaker distance"/>
+                                                </StackPanel>
+                                                <TextBlock Style="{StaticResource EffectHint}" Margin="0,6,0,0"
+                                                           Text="Speakers mode and distance aren't in AudioMixer's engine yet; headphones, tuning and speaker positions are."
+                                                           Visibility="{Binding SpatialExtrasAvailable, Converter={StaticResource InvertVis}}"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -716,7 +724,9 @@
                                 <StackPanel Visibility="{Binding IsVoice, Converter={StaticResource BoolToVis}}">
                                     <Border Style="{StaticResource EffectBox}">
                                         <StackPanel>
-                                            <CheckBox Style="{StaticResource Switch}" Content="ClearCast AI noise cancelling" IsChecked="{Binding NoiseCancelOn}"/>
+                                            <CheckBox Style="{StaticResource Switch}" Content="ClearCast AI noise cancelling" IsChecked="{Binding NoiseCancelOn}" IsEnabled="{Binding NoiseCancelAvailable}"/>
+                                            <TextBlock Style="{StaticResource EffectHint}" Text="AudioMixer's noise cancelling isn't installed (tools/build-native.ps1)."
+                                                       Visibility="{Binding NoiseCancelAvailable, Converter={StaticResource InvertVis}}"/>
                                             <TextBlock Style="{StaticResource EffectHint}" Text="Removes everything that isn't a voice, including echo and room sound."/>
                                             <StackPanel IsEnabled="{Binding NoiseCancelOn}">
                                                 <DockPanel Margin="0,10,0,0">
@@ -738,7 +748,8 @@
                                             <CheckBox Style="{StaticResource Switch}" Content="Background" IsChecked="{Binding NoiseReductionOn}" FontWeight="Normal" Margin="0,8,0,0"/>
                                             <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding NoiseReductionLevel}" Maximum="100" SmallChange="5" IsEnabled="{Binding NoiseReductionOn}"
                                                         AutomationProperties.Name="Background noise reduction"/>
-                                            <CheckBox Style="{StaticResource Switch}" Content="Impact" IsChecked="{Binding ImpactReductionOn}" FontWeight="Normal" Margin="0,10,0,0"/>
+                                            <CheckBox Style="{StaticResource Switch}" Content="Impact" IsChecked="{Binding ImpactReductionOn}" FontWeight="Normal" Margin="0,10,0,0"
+                                                      IsEnabled="{Binding ImpactReductionAvailable}" ToolTip="Not in AudioMixer's engine yet"/>
                                             <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding ImpactReductionLevel}" Maximum="100" SmallChange="5" IsEnabled="{Binding ImpactReductionOn}"
                                                         AutomationProperties.Name="Impact noise reduction"/>
                                         </StackPanel>
@@ -1150,7 +1161,7 @@
                                 <CheckBox Style="{StaticResource Switch}" FontWeight="Normal" Content="Use AudioMixer's own engine (preview)"
                                           IsChecked="{Binding UseOwnEngine}"/>
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                                           Text="Plays Game, Chat, Media, Aux and the mic itself, with lower latency than Sonar, and cleans the mic with its own noise cancelling. Not yet: spatial audio, smart volume and the voice effects on Chat. If AudioMixer closes, everything goes back to Sonar."/>
+                                           Text="Plays Game, Chat, Media, Aux and the mic itself, with lower latency than Sonar, with its own noise cancelling, spatial audio and smart volume. Not yet: impact (keystroke) reduction. If AudioMixer closes, everything goes back to Sonar."/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,16,0,0">

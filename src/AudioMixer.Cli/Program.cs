@@ -177,6 +177,15 @@ switch (command)
     case "mic-check":
         await MicCheckCommand.Run(endpoints);
         break;
+    case "latency":
+        await LatencyCommand.Run(endpoints, args);
+        break;
+    case "eq-compare":
+        await EqCompareCommand.Run(endpoints, args);
+        break;
+    case "volume-check":
+        await VolumeCheckCommand.Run(endpoints);
+        break;
     case "meter":
         await MeterCommand.Run(args);
         break;

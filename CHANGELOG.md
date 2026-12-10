@@ -10,6 +10,18 @@ version can change how things work.
   also takes a turn in "Take turns".
 - **A log** in `%LOCALAPPDATA%\AudioMixer\logs`, so problems (the base station dropping out, the weather or the screen failing) leave a
   trace instead of vanishing. A message that repeats is written once a minute.
+- **AudioMixer's own audio engine** (preview, off by default; Settings → Audio engine). It plays Game, Chat, Media, Aux and the
+  mic itself instead of Sonar's APO, in about 45 ms where Sonar takes 85–125 ms. It includes:
+  - the EQ and the bass, voice and treble boosts (measured against Sonar's to match);
+  - smart volume;
+  - spatial audio with Steam Audio;
+  - for the mic and Chat: AI noise cancelling (DeepFilterNet 3), noise gate, compressor and Windows' echo cancelling.
+
+  Windows' volume and mute on each channel still work. When AudioMixer closes, crashes or switches back, every channel and
+  the mic's processing go back to Sonar.
+- `tools/build-native.ps1` builds the noise cancelling from source and fetches Steam Audio (both optional). Releases ship
+  them next to `AudioMixer.exe`.
+- CLI commands to check the engine: `engine`, `latency`, `eq-compare`, `mic-check`, `volume-check`, `denoise`, `meter`.
 
 ### Fixed
 - Nothing was routed through AudioMixer after GG was quit from its tray icon: GG turns all of Sonar's devices off in Windows when
