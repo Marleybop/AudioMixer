@@ -43,6 +43,9 @@ public sealed class DriftReader
 
     public bool IsPlaying => _playing;
 
+    /// <summary>The averaged buffer level the drift control works from, in frames.</summary>
+    public double SmoothedFill => _smoothedFill;
+
     /// <summary>Times the ring ran dry while playing (a glitch, unless the channel just went quiet).</summary>
     public long Underruns { get; private set; }
 

@@ -3,6 +3,7 @@
 //   status  — base station / headset state and stored audio settings
 //   init    — write a starting config from the devices present (headset first, controllers blocked)
 //   run     — run the router until Ctrl+C, printing every decision and dial event
+//   engine  — run AudioMixer's own engine on some channels for a while (see EngineCommand)
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Headset;
@@ -167,6 +168,9 @@ switch (command)
                     Console.WriteLine($"  differs: {setting} apo={current} ours={value}");
             }
         }
+        break;
+    case "engine":
+        await EngineCommand.Run(endpoints, args);
         break;
     case "apo":
         // apo <Game|Chat|Media|Aux|Mic> [name filter]: every APO setting of that channel, with type and range
