@@ -112,6 +112,14 @@ public sealed class AudioEngine : IDisposable
         }
     }
 
+    /// <summary>One line per channel and output on how they were set up (buffers, modes), for diagnosing latency.</summary>
+    public IReadOnlyList<string> Describe()
+    {
+        lock (_lock)
+            return [.. _slots.Values.Select(s => $"{s.Route.Channel}: capture {s.Capture.Describe()}, buffer target {BufferTarget.TotalMilliseconds:0} ms"),
+                .. _outputs.Values.Select(o => o.Describe())];
+    }
+
     public IReadOnlyList<ChannelStats> Stats()
     {
         lock (_lock)

@@ -20,6 +20,7 @@ public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReferen
 public sealed class CaptureSource : IDisposable
 {
     const string MmcssTask = "Pro Audio";
+    const int CaptureBufferMs = 20;
 
     readonly WasapiRecorder _recorder;
     readonly WaveFormat _format;
@@ -40,6 +41,7 @@ public sealed class CaptureSource : IDisposable
             .WithDevice(device)
             .WithSharedMode()
             .WithEventSync()
+            .WithBufferLength(CaptureBufferMs) // the default 100 ms makes loopback deliver in big, late chunks
             .WithMmcssThreadPriority(MmcssTask);
         if (options.Loopback)
             builder = builder.WithLoopbackCapture();
@@ -73,6 +75,10 @@ public sealed class CaptureSource : IDisposable
     public WaveFormat SourceFormat => _format;
 
     public AudioRing Ring { get; }
+
+    /// <summary>The capture's own buffer latency, as the device granted it.</summary>
+    public string Describe() => $"{_format.SampleRate} Hz {_format.Channels} ch, {_recorder.LatencyMilliseconds} ms buffer" +
+        (_resampler is null ? "" : $", resampled to {OutputSampleRate} Hz");
 
     /// <summary>Raised once if capture stops on its own (device removed, disabled or its format changed).</summary>
     public event EventHandler<Exception?>? Stopped;
