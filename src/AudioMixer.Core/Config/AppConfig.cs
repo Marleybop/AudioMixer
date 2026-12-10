@@ -5,6 +5,16 @@ using AudioMixer.Core.Weather;
 
 namespace AudioMixer.Core.Config;
 
+/// <summary>Which engine processes and routes the playback channels.</summary>
+public enum EngineKind
+{
+    /// <summary>Sonar's APO, inside Windows audio (needs SteelSeries' driver).</summary>
+    Sonar,
+
+    /// <summary>AudioMixer's own engine: captures each channel and plays it on its device.</summary>
+    AudioMixer,
+}
+
 /// <summary>A device remembered by id, with its name so the UI can show it while it is unplugged.</summary>
 public sealed record DeviceRef(string Id, string Name);
 
@@ -24,6 +34,9 @@ public sealed class AppConfig
 
     /// <summary>Which virtual channel Windows' default playback device should be.</summary>
     public Channel DefaultPlaybackChannel { get; set; } = Channel.Game;
+
+    /// <summary>What processes and routes the playback channels: Sonar's APO, or AudioMixer's own engine.</summary>
+    public EngineKind Engine { get; set; } = EngineKind.Sonar;
 
     /// <summary>Use the base station dial to balance Chat against Game.</summary>
     public bool ChatMixEnabled { get; set; } = true;
@@ -86,6 +99,12 @@ public sealed class AppConfig
 
 public sealed class ChannelConfig
 {
+    /// <summary>Channel volume (0…1 linear) when AudioMixer's engine runs it. Null until first set (taken over from Sonar).</summary>
+    public float? Volume { get; set; }
+
+    /// <summary>Channel mute when AudioMixer's engine runs it.</summary>
+    public bool Muted { get; set; }
+
     /// <summary>A device this channel always uses (render id; capture id for the mic). Null = follow the priority list.</summary>
     public DeviceRef? Device { get; set; }
 

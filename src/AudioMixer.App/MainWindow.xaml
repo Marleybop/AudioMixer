@@ -1144,6 +1144,15 @@
                                 <Button Content="Let GG start with Windows again" Command="{Binding RestoreGGCommand}" HorizontalAlignment="Left"/>
                             </StackPanel>
                         </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,16,0,0" Visibility="{Binding SonarAvailable, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="Audio engine" Style="{StaticResource Heading}"/>
+                                <CheckBox Style="{StaticResource Switch}" FontWeight="Normal" Content="Use AudioMixer's own engine (preview)"
+                                          IsChecked="{Binding UseOwnEngine}"/>
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
+                                           Text="Plays Game, Chat, Media and Aux itself, with lower latency than Sonar. The mic stays on Sonar for now. If AudioMixer closes, the channels go back to Sonar."/>
+                            </StackPanel>
+                        </Border>
                         <Border Style="{StaticResource Card}" Margin="0,16,0,0">
                             <StackPanel>
                                 <TextBlock Text="About" Style="{StaticResource Heading}"/>

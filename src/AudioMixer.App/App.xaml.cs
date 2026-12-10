@@ -75,7 +75,13 @@ public partial class App : Application
             args.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
             Log.Error("Unhandled error on a background thread", args.ExceptionObject as Exception);
+            // AudioMixer is about to close: if its own engine was playing the channels, give them back to Sonar first
+            // so the sound doesn't stop with it.
+            if (args.IsTerminating)
+                _host?.HandBackOnCrash();
+        };
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
             Log.Error("Unobserved task error", args.Exception);

@@ -1,0 +1,172 @@
+using AudioMixer.Core.Diagnostics;
+using AudioMixer.Core.Sonar;
+using NAudio.CoreAudioApi;
+
+namespace AudioMixer.Core.Engine;
+
+/// <summary>Where one channel's audio comes from and which device it plays on.</summary>
+/// <param name="CaptureId">The channel's virtual playback endpoint (captured by loopback).</param>
+/// <param name="OutputId">The physical device it plays on; null = nowhere (the channel is silent).</param>
+public sealed record ChannelRoute(Channel Channel, string CaptureId, string? OutputId);
+
+/// <summary>Live numbers for one channel, for the log, the CLI and the level meters.</summary>
+public sealed record ChannelStats(Channel Channel, string? OutputName, bool Playing, float Peak, double Ratio,
+    double BufferedFrames, long Underruns, long Overflows, long Resyncs);
+
+/// <summary>
+/// AudioMixer's own audio engine: captures every channel's virtual device, applies that channel's EQ, effects, volume and
+/// ChatMix, mixes the channels that share an output and plays them there. It replaces the routing and processing Sonar's
+/// APO did. Call <see cref="Apply"/> with the routes whenever they change; it reuses what it can, so a change to one
+/// channel doesn't interrupt the others.
+/// </summary>
+public sealed class AudioEngine : IDisposable
+{
+    /// <summary>Audio kept buffered per channel against capture jitter (15 ms: capture arrives in 10 ms packets).</summary>
+    public static readonly TimeSpan BufferTarget = TimeSpan.FromMilliseconds(15);
+
+    readonly MMDeviceEnumerator _enumerator = new();
+    readonly object _lock = new();
+    readonly Dictionary<Channel, Slot> _slots = new();
+    readonly Dictionary<Channel, ChannelMix> _mixes = new();
+    readonly Dictionary<string, OutputDevice> _outputs = new();
+    bool _disposed;
+
+    /// <summary>Something stopped by itself (a device went away or changed format). Re-apply the routes to recover.</summary>
+    public event EventHandler? Faulted;
+
+    /// <summary>Sets up, moves or tears down channels so they match <paramref name="routes"/>. Problems are returned, not thrown.</summary>
+    public IReadOnlyList<string> Apply(IEnumerable<ChannelRoute> routes)
+    {
+        var problems = new List<string>();
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var wanted = routes.ToDictionary(r => r.Channel);
+
+            foreach (var channel in _slots.Keys.Where(c => !wanted.TryGetValue(c, out var r) || r != _slots[c].Route).ToList())
+                RemoveSlot(channel);
+
+            foreach (var route in wanted.Values.Where(r => !_slots.ContainsKey(r.Channel) && r.OutputId is not null))
+            {
+                try
+                {
+                    AddSlot(route);
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"Couldn't start the {route.Channel} channel", e);
+                    problems.Add($"Couldn't start the {route.Channel} channel: {e.Message}");
+                }
+            }
+
+            foreach (var id in _outputs.Keys.Where(id => _slots.Values.All(s => s.Output.DeviceId != id)).ToList())
+            {
+                _outputs[id].Dispose();
+                _outputs.Remove(id);
+            }
+        }
+        return problems;
+    }
+
+    /// <summary>Sets a channel's sound, volume, mute and ChatMix; takes effect within one audio block.</summary>
+    public void SetMix(Channel channel, ChannelMix mix)
+    {
+        lock (_lock)
+        {
+            _mixes[channel] = mix;
+            if (_slots.TryGetValue(channel, out var slot))
+                slot.Input.Processor.Mix = mix;
+        }
+    }
+
+    public IReadOnlyList<ChannelStats> Stats()
+    {
+        lock (_lock)
+            return _slots.Values.Select(s => new ChannelStats(s.Route.Channel, s.Output.Name, s.Input.Reader.IsPlaying,
+                s.Input.Peak, s.Input.Reader.Ratio, s.Input.Reader.SmoothedFill, s.Input.Reader.Underruns,
+                s.Capture.Ring.Overflows, s.Input.Reader.Resyncs)).ToList();
+    }
+
+    void AddSlot(ChannelRoute route)
+    {
+        var output = GetOutput(route.OutputId!);
+        using var captureDevice = _enumerator.GetDevice(route.CaptureId);
+        var capture = new CaptureSource(captureDevice, loopback: true, output.SampleRate);
+        try
+        {
+            var target = (int)(output.SampleRate * BufferTarget.TotalSeconds);
+            var reader = new DriftReader(capture.Ring, target, output.Bus.MaxFramesPerRead);
+            var processor = new ChannelProcessor(output.SampleRate, MixBus.Channels)
+            {
+                Mix = _mixes.GetValueOrDefault(route.Channel, ChannelMix.Default),
+            };
+            var input = new BusInput(route.Channel.ToString(), reader, processor);
+            capture.Stopped += (_, _) => OnFaulted();
+            output.Bus.Add(input);
+            capture.Start();
+            _slots[route.Channel] = new Slot(route, capture, output, input);
+        }
+        catch
+        {
+            capture.Dispose();
+            throw;
+        }
+    }
+
+    void RemoveSlot(Channel channel)
+    {
+        var slot = _slots[channel];
+        _slots.Remove(channel);
+        slot.Output.Bus.Remove(slot.Input);
+        slot.Capture.Dispose();
+    }
+
+    OutputDevice GetOutput(string id)
+    {
+        if (_outputs.TryGetValue(id, out var existing))
+            return existing;
+        using var device = _enumerator.GetDevice(id);
+        var output = new OutputDevice(device);
+        output.Stopped += (_, _) => OnFaulted();
+        output.Start();
+        _outputs[id] = output;
+        return output;
+    }
+
+    // Raised on the capture or render thread that stopped: tear down from the thread pool, never on that thread.
+    void OnFaulted() => ThreadPool.QueueUserWorkItem(_ => TearDownAfterFault());
+
+    void TearDownAfterFault()
+    {
+        // Drop everything so the next Apply rebuilds it.
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+            foreach (var channel in _slots.Keys.ToList())
+                RemoveSlot(channel);
+            foreach (var output in _outputs.Values)
+                output.Dispose();
+            _outputs.Clear();
+        }
+        Faulted?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            foreach (var channel in _slots.Keys.ToList())
+                RemoveSlot(channel);
+            foreach (var output in _outputs.Values)
+                output.Dispose();
+            _outputs.Clear();
+        }
+        _enumerator.Dispose();
+    }
+
+    sealed record Slot(ChannelRoute Route, CaptureSource Capture, OutputDevice Output, BusInput Input);
+}

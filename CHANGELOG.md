@@ -26,6 +26,9 @@ version can change how things work.
   engine now gives up after 2 seconds instead of freezing the window.
 - A base station reply could be missed when two reads of the same thing overlapped, so a read timed out with the answer already
   there.
+- **No sound after a device got a new id:** Windows sometimes gives a device a new id (a driver reinstall or a replacement
+  unit). AudioMixer then found none of your preferred outputs and routed nothing. A remembered device whose id is gone is now
+  found by its name, as long as only one device has that name.
 - Saving settings rebuilt them from what the window shows, so any setting the window doesn't show was reset. It now changes only
   what the window edits.
 

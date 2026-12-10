@@ -1,6 +1,7 @@
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Diagnostics;
+using AudioMixer.Core.Engine;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Sonar;
 
@@ -32,6 +33,8 @@ public sealed class Router : IDisposable
     readonly AudioEndpoints _endpoints;
     readonly NovaProWireless? _headset;
     readonly SonarEngine? _sonar;
+    readonly AudioEngine? _engine;
+    readonly IChannelControl? _control;
     readonly object _lock = new();
     readonly Timer _evaluateTimer;
     AppConfig _config;
@@ -52,11 +55,18 @@ public sealed class Router : IDisposable
 
     public event EventHandler<RouteState>? StateChanged;
 
-    public Router(AudioEndpoints endpoints, NovaProWireless? headset, SonarEngine? sonar, AppConfig config)
+    /// <param name="engine">AudioMixer's own engine, to play the channels instead of Sonar's APO; null = Sonar does it.</param>
+    /// <param name="control">Where volume, sound and ChatMix go (Sonar, or the engine's control).</param>
+    public Router(AudioEndpoints endpoints, NovaProWireless? headset, SonarEngine? sonar, AppConfig config,
+        AudioEngine? engine = null, IChannelControl? control = null)
     {
         _endpoints = endpoints;
         _headset = headset;
         _sonar = sonar;
+        _engine = engine;
+        _control = control ?? sonar;
+        if (_engine is not null)
+            _engine.Faulted += (_, _) => RequestEvaluate(); // a device went away: rebuild what's left
         _config = config;
         _evaluateTimer = new Timer(_ => Evaluate());
 
@@ -107,7 +117,10 @@ public sealed class Router : IDisposable
             var sonarActive = _sonar is not null && SonarEndpoint(all, Channel.Game, EndpointFlow.Output) is not null;
             if (sonarActive)
             {
-                ApplySonarRouting(channelOutputs, problems);
+                if (_engine is not null)
+                    ApplyEngineRouting(channelOutputs, all, problems);
+                else
+                    ApplySonarRouting(channelOutputs, problems);
                 ApplyMicBridge(input, all, problems);
             }
             if (_config.ManageWindowsDefaults)
@@ -121,7 +134,7 @@ public sealed class Router : IDisposable
     {
         foreach (var wanted in priority)
         {
-            var endpoint = all.FirstOrDefault(e => e.Id == wanted.Id && e.Flow == flow);
+            var endpoint = DeviceMatch.Find(wanted, all, flow);
             if (endpoint is null || endpoint.State != EndpointState.Active || IsBlocked(endpoint))
                 continue;
             // The base station stays plugged in when the headset is off; only use it while the headset is on.
@@ -275,13 +288,56 @@ public sealed class Router : IDisposable
         }
     }
 
+    /// <summary>
+    /// Our engine plays the channels: Sonar's APO stops sending them anywhere (it still tells the mic's echo cancelling
+    /// where each channel plays), and the engine captures each channel's device and plays it on its output.
+    /// </summary>
+    void ApplyEngineRouting(Dictionary<Channel, AudioEndpoint?> outputs, IReadOnlyList<AudioEndpoint> all, List<string> problems)
+    {
+        var routes = new List<ChannelRoute>();
+        foreach (var (channel, output) in outputs)
+        {
+            if (!_appliedOutputs.TryGetValue(channel, out var applied) || applied != output?.Id)
+            {
+                try
+                {
+                    _sonar!.SetOutputDevice(channel, null);
+                    _sonar.SetString(Channel.Mic, AecDeviceSetting(channel), output?.Id ?? "");
+                    _appliedOutputs[channel] = output?.Id;
+                }
+                catch (Exception e)
+                {
+                    problems.Add($"Couldn't take {channel} over from Sonar: {e.Message}");
+                    _appliedOutputs.Remove(channel);
+                    continue;
+                }
+            }
+            // Media and Aux are off in Windows while they're not in the mixer: nothing to capture.
+            if (SonarEndpoint(all, channel, EndpointFlow.Output) is { } source)
+                routes.Add(new ChannelRoute(channel, source.Id, output?.Id));
+        }
+        problems.AddRange(_engine!.Apply(routes));
+    }
+
+    /// <summary>Gives the channels back to Sonar's APO on the devices they were playing on, then stops the engine.</summary>
+    void HandBackToSonar()
+    {
+        foreach (var (channel, output) in State.ChannelOutputs)
+        {
+            try { _sonar!.SetOutputDevice(channel, output?.Id); }
+            catch (Exception e) { Log.Warn($"Couldn't give {channel} back to Sonar", e); }
+        }
+        try { _engine!.Apply([]); }
+        catch (Exception e) { Log.Warn("Couldn't stop the audio engine cleanly", e); }
+    }
+
     void OnChatMix(object? sender, (int Game, int Chat) dial)
     {
-        if (!_config.ChatMixEnabled || _sonar is null)
+        if (!_config.ChatMixEnabled || _control is null)
             return;
         try
         {
-            _sonar.SetChatMixBalance(SonarEngine.BalanceFromDial(dial.Game, dial.Chat));
+            _control.SetChatMixBalance(SonarEngine.BalanceFromDial(dial.Game, dial.Chat));
         }
         catch (Exception e)
         {
@@ -310,9 +366,12 @@ public sealed class Router : IDisposable
             _evaluateTimer.Dispose();
             _micBridge?.Dispose();
             _micBridge = null;
+            // Sonar first, then stop the engine: a moment of both beats a moment of neither.
+            if (_engine is not null && _sonar is not null)
+                HandBackToSonar();
             // Leave no channel attenuated once we stop managing ChatMix (Sonar never resets Media/Aux).
             try { _sonar?.SetChatMixBalance(0); }
-            catch (Exception) { }
+            catch (Exception e) { Log.Warn("Couldn't reset ChatMix", e); }
         }
     }
 }
