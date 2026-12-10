@@ -118,15 +118,17 @@ public sealed class Router : IDisposable
             if (sonarActive)
             {
                 if (_engine is not null)
-                    ApplyEngineRouting(channelOutputs, all, problems);
+                    ApplyEngineRouting(channelOutputs, input, all, problems);
                 else
+                {
                     ApplySonarRouting(channelOutputs, problems);
-                ApplyMicBridge(input, all, problems);
+                    ApplyMicBridge(input, all, problems);
+                }
             }
             if (_config.ManageWindowsDefaults)
                 ApplyWindowsDefaults(all, output, input, sonarActive, problems);
 
-            SetState(new RouteState(output, input, sonarActive, _micBridge is not null, headset, problems) { ChannelOutputs = channelOutputs });
+            SetState(new RouteState(output, input, sonarActive, _micBridge is not null || _engineMic, headset, problems) { ChannelOutputs = channelOutputs });
         }
     }
 
@@ -292,7 +294,8 @@ public sealed class Router : IDisposable
     /// Our engine plays the channels: Sonar's APO stops sending them anywhere (it still tells the mic's echo cancelling
     /// where each channel plays), and the engine captures each channel's device and plays it on its output.
     /// </summary>
-    void ApplyEngineRouting(Dictionary<Channel, AudioEndpoint?> outputs, IReadOnlyList<AudioEndpoint> all, List<string> problems)
+    void ApplyEngineRouting(Dictionary<Channel, AudioEndpoint?> outputs, AudioEndpoint? mic, IReadOnlyList<AudioEndpoint> all,
+        List<string> problems)
     {
         var routes = new List<ChannelRoute>();
         foreach (var (channel, output) in outputs)
@@ -316,12 +319,44 @@ public sealed class Router : IDisposable
             if (SonarEndpoint(all, channel, EndpointFlow.Output) is { } source)
                 routes.Add(new ChannelRoute(channel, source.Id, output?.Id));
         }
+        _engineMic = false;
+        // The mic: the engine runs the voice chain and plays it into the virtual mic, so Sonar's own mic processing goes off.
+        if (mic is not null && SonarEndpoint(all, Channel.Mic, EndpointFlow.Output) is { } virtualMic)
+        {
+            TakeMicFromSonar(problems);
+            _engineMic = true;
+            routes.Add(new ChannelRoute(Channel.Mic, mic.Id, virtualMic.Id) { EchoReferenceId = outputs.GetValueOrDefault(Channel.Chat)?.Id });
+        }
         problems.AddRange(_engine!.Apply(routes));
+    }
+
+    bool? _sonarMicWasOn;
+    bool _engineMic;
+
+    void TakeMicFromSonar(List<string> problems)
+    {
+        if (_sonarMicWasOn is not null)
+            return;
+        try
+        {
+            _sonarMicWasOn = _sonar!.GetBool(Channel.Mic, ApoSetting.CaptureState);
+            _sonar.SetBool(Channel.Mic, ApoSetting.CaptureState, false);
+        }
+        catch (Exception e)
+        {
+            problems.Add($"Couldn't take the mic over from Sonar: {e.Message}");
+        }
     }
 
     /// <summary>Gives the channels back to Sonar's APO on the devices they were playing on, then stops the engine.</summary>
     void HandBackToSonar()
     {
+        if (_sonarMicWasOn is { } micWasOn)
+        {
+            try { _sonar!.SetBool(Channel.Mic, ApoSetting.CaptureState, micWasOn); }
+            catch (Exception e) { Log.Warn("Couldn't give the mic's processing back to Sonar", e); }
+            _sonarMicWasOn = null;
+        }
         foreach (var (channel, output) in State.ChannelOutputs)
         {
             try { _sonar!.SetOutputDevice(channel, output?.Id); }

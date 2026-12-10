@@ -174,6 +174,9 @@ switch (command)
     case "denoise":
         DenoiseCommand.Run(args);
         break;
+    case "mic-check":
+        await MicCheckCommand.Run(endpoints);
+        break;
     case "meter":
         await MeterCommand.Run(args);
         break;

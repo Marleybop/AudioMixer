@@ -5,6 +5,12 @@ using NAudio.Wave;
 
 namespace AudioMixer.Core.Engine;
 
+/// <summary>How to capture an endpoint.</summary>
+/// <param name="Loopback">Capture what plays on a playback endpoint (a channel's virtual device) rather than record.</param>
+/// <param name="EchoReference">For a mic: open it for calls with Windows' echo cancelling against this playback device.</param>
+/// <param name="Voice">For a mic: the voice chain (noise cancelling, gate, EQ, compressor), run on the capture thread.</param>
+public sealed record CaptureOptions(bool Loopback = false, MMDevice? EchoReference = null, VoiceProcessor? Voice = null);
+
 /// <summary>
 /// Captures one endpoint and fills a stereo ring at the output's sample rate. For a playback endpoint (a channel's
 /// virtual device) it captures what apps play into it (loopback); for a microphone, what it records. Runs on its own
@@ -21,19 +27,25 @@ public sealed class CaptureSource : IDisposable
     float[] _samples = [];
     float[] _stereo = [];
     float[] _resampled = [];
+    float[] _mono = [];
+    readonly VoiceProcessor? _voice;
     int _stopped;
 
-    public CaptureSource(MMDevice device, bool loopback, int outputSampleRate)
+    public CaptureSource(MMDevice device, int outputSampleRate, CaptureOptions options)
     {
         DeviceId = device.ID;
         OutputSampleRate = outputSampleRate;
+        _voice = options.Voice;
         var builder = new WasapiRecorderBuilder()
             .WithDevice(device)
             .WithSharedMode()
             .WithEventSync()
             .WithMmcssThreadPriority(MmcssTask);
-        if (loopback)
+        if (options.Loopback)
             builder = builder.WithLoopbackCapture();
+        if (options.EchoReference is { } reference)
+            // Windows' echo cancelling only runs on a mic opened for calls; it takes out what plays on the reference.
+            builder = builder.WithCommunicationsMode().WithEchoCancellationReferenceEndpoint(reference);
         _recorder = builder.Build();
         _format = _recorder.WaveFormat;
         if (!SampleConverter.Supports(_format))
@@ -87,7 +99,7 @@ public sealed class CaptureSource : IDisposable
 
         if (_resampler is null)
         {
-            Ring.Write(_stereo.AsSpan(0, frames * 2));
+            Deliver(_stereo.AsSpan(0, frames * 2));
             return;
         }
         var input = _resampler.ResamplePrepare(frames, 2, out var inBuffer);
@@ -95,7 +107,24 @@ public sealed class CaptureSource : IDisposable
         var maxOut = (int)Math.Ceiling(frames * (double)OutputSampleRate / _format.SampleRate) + 16;
         Grow(ref _resampled, maxOut * 2);
         var produced = _resampler.ResampleOut(_resampled, input, maxOut, 2);
-        Ring.Write(_resampled.AsSpan(0, produced * 2));
+        Deliver(_resampled.AsSpan(0, produced * 2));
+    }
+
+    /// <summary>Runs the voice chain, if any, on the mono mix of the two channels, then hands the audio over.</summary>
+    void Deliver(Span<float> stereo)
+    {
+        if (_voice is not null)
+        {
+            var frames = stereo.Length / 2;
+            Grow(ref _mono, frames);
+            var mono = _mono.AsSpan(0, frames);
+            for (var f = 0; f < frames; f++)
+                mono[f] = 0.5f * (stereo[2 * f] + stereo[2 * f + 1]);
+            _voice.Process(mono);
+            for (var f = 0; f < frames; f++)
+                stereo[2 * f] = stereo[2 * f + 1] = mono[f];
+        }
+        Ring.Write(stereo);
     }
 
     static void Grow(ref float[] buffer, int length)

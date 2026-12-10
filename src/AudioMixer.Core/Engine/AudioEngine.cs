@@ -5,9 +5,13 @@ using NAudio.CoreAudioApi;
 namespace AudioMixer.Core.Engine;
 
 /// <summary>Where one channel's audio comes from and which device it plays on.</summary>
-/// <param name="CaptureId">The channel's virtual playback endpoint (captured by loopback).</param>
-/// <param name="OutputId">The physical device it plays on; null = nowhere (the channel is silent).</param>
-public sealed record ChannelRoute(Channel Channel, string CaptureId, string? OutputId);
+/// <param name="CaptureId">The channel's virtual playback endpoint (captured by loopback); for the mic, the real microphone.</param>
+/// <param name="OutputId">The device it plays on; for the mic, the virtual mic's playback side. Null = nowhere.</param>
+public sealed record ChannelRoute(Channel Channel, string CaptureId, string? OutputId)
+{
+    /// <summary>For the mic: the playback device whose sound echo cancelling takes out (where Chat plays).</summary>
+    public string? EchoReferenceId { get; init; }
+}
 
 /// <summary>Live numbers for one channel, for the log, the CLI and the level meters.</summary>
 public sealed record ChannelStats(Channel Channel, string? OutputName, bool Playing, float Peak, double Ratio,
@@ -29,7 +33,12 @@ public sealed class AudioEngine : IDisposable
     readonly Dictionary<Channel, Slot> _slots = new();
     readonly Dictionary<Channel, ChannelMix> _mixes = new();
     readonly Dictionary<string, OutputDevice> _outputs = new();
+    VoiceProcessor? _voice;
+    SoundSettings? _voiceSound;
     bool _disposed;
+
+    /// <summary>True if AI noise cancelling is available for the mic (its library and model were found).</summary>
+    public bool CanCancelNoise { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, DeepFilterSuppressor.ModelFileName));
 
     /// <summary>Something stopped by itself (a device went away or changed format). Re-apply the routes to recover.</summary>
     public event EventHandler? Faulted;
@@ -79,6 +88,27 @@ public sealed class AudioEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Sets the mic's voice chain (noise cancelling, gate, EQ, compressor, echo cancelling); a private copy. Turning echo
+    /// cancelling on or off reopens the mic, because Windows only cancels echo on a mic opened for calls.
+    /// </summary>
+    public void SetVoiceSound(SoundSettings sound)
+    {
+        lock (_lock)
+        {
+            var echoChanged = (_voiceSound?.AcousticEchoCancelingState ?? false) != sound.AcousticEchoCancelingState;
+            _voiceSound = sound;
+            if (_voice is not null)
+                _voice.Sound = sound;
+            if (echoChanged && _slots.TryGetValue(Channel.Mic, out var mic) && !_disposed)
+            {
+                RemoveSlot(Channel.Mic);
+                try { AddSlot(mic.Route); }
+                catch (Exception e) { Log.Warn("Couldn't reopen the mic", e); }
+            }
+        }
+    }
+
     public IReadOnlyList<ChannelStats> Stats()
     {
         lock (_lock)
@@ -91,7 +121,23 @@ public sealed class AudioEngine : IDisposable
     {
         var output = GetOutput(route.OutputId!);
         using var captureDevice = _enumerator.GetDevice(route.CaptureId);
-        var capture = new CaptureSource(captureDevice, loopback: true, output.SampleRate);
+        MMDevice? echoReference = null;
+        CaptureOptions options;
+        if (route.Channel == Channel.Mic)
+        {
+            if (_voiceSound?.AcousticEchoCancelingState == true && route.EchoReferenceId is { } referenceId)
+                echoReference = _enumerator.GetDevice(referenceId);
+            options = new CaptureOptions(EchoReference: echoReference, Voice: Voice(output.SampleRate));
+        }
+        else
+            options = new CaptureOptions(Loopback: true);
+        CaptureSource capture;
+        try { capture = new CaptureSource(captureDevice, output.SampleRate, options); }
+        catch
+        {
+            echoReference?.Dispose();
+            throw;
+        }
         try
         {
             var target = (int)(output.SampleRate * BufferTarget.TotalSeconds);
@@ -104,11 +150,12 @@ public sealed class AudioEngine : IDisposable
             capture.Stopped += (_, _) => OnFaulted();
             output.Bus.Add(input);
             capture.Start();
-            _slots[route.Channel] = new Slot(route, capture, output, input);
+            _slots[route.Channel] = new Slot(route, capture, output, input, echoReference);
         }
         catch
         {
             capture.Dispose();
+            echoReference?.Dispose();
             throw;
         }
     }
@@ -119,6 +166,7 @@ public sealed class AudioEngine : IDisposable
         _slots.Remove(channel);
         slot.Output.Bus.Remove(slot.Input);
         slot.Capture.Dispose();
+        slot.EchoReference?.Dispose();
     }
 
     OutputDevice GetOutput(string id)
@@ -164,9 +212,28 @@ public sealed class AudioEngine : IDisposable
             foreach (var output in _outputs.Values)
                 output.Dispose();
             _outputs.Clear();
+            _voice?.Dispose();
+            _voice = null;
         }
         _enumerator.Dispose();
     }
 
-    sealed record Slot(ChannelRoute Route, CaptureSource Capture, OutputDevice Output, BusInput Input);
+    /// <summary>The mic's voice chain, made once (noise cancelling needs the virtual mic's rate to match the model's).</summary>
+    VoiceProcessor Voice(int sampleRate)
+    {
+        if (_voice is null)
+        {
+            var suppressor = DeepFilterSuppressor.TryCreate();
+            if (suppressor is not null && suppressor.SampleRate != sampleRate)
+            {
+                Log.Warn($"Noise cancelling needs {suppressor.SampleRate} Hz; the virtual mic runs at {sampleRate} Hz");
+                suppressor.Dispose();
+                suppressor = null;
+            }
+            _voice = new VoiceProcessor(sampleRate, suppressor) { Sound = _voiceSound };
+        }
+        return _voice;
+    }
+
+    sealed record Slot(ChannelRoute Route, CaptureSource Capture, OutputDevice Output, BusInput Input, MMDevice? EchoReference);
 }
