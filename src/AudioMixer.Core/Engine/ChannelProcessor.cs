@@ -25,6 +25,8 @@ public sealed class ChannelProcessor
     readonly double _sampleRate;
     readonly int _channels;
     readonly Biquad[] _filters;
+    readonly SmartVolumeProcessor _smartVolume;
+    bool _smartVolumeOn;
     ChannelMix _mix = ChannelMix.Default;
     ChannelMix? _applied;
     float _gain;
@@ -35,10 +37,14 @@ public sealed class ChannelProcessor
         _sampleRate = sampleRate;
         _channels = channels;
         _filters = Enumerable.Range(0, MaxFilters).Select(_ => new Biquad(channels)).ToArray();
+        _smartVolume = new SmartVolumeProcessor(sampleRate, channels);
         _gain = _targetGain = TargetGain(_mix);
     }
 
     public int Channels => _channels;
+
+    /// <summary>A voice channel (Chat): its EQ runs in the voice chain before it gets here, so only gain is applied.</summary>
+    public bool Voice { get; init; }
 
     /// <summary>Hands over new settings; safe from any thread.</summary>
     public ChannelMix Mix
@@ -55,6 +61,8 @@ public sealed class ChannelProcessor
 
         foreach (var filter in _filters)
             filter.Process(interleaved, _channels);
+        if (_smartVolumeOn)
+            _smartVolume.Process(interleaved);
 
         // Ramp the gain over the block so volume, mute and ChatMix changes don't click.
         var frames = interleaved.Length / _channels;
@@ -85,12 +93,22 @@ public sealed class ChannelProcessor
         _applied = mix;
         _targetGain = TargetGain(mix);
         var sound = mix.Sound;
-        var active = sound is { GlobalEnableState: true } && sound.ParametricEQ.Enabled;
+        var active = !Voice && sound is { GlobalEnableState: true } && sound.ParametricEQ.Enabled;
         for (var i = 0; i < ParametricEq.BandCount; i++)
             _filters[i].Coefficients = active ? Coefficients(sound!.ParametricEQ.Filters[i]) : BiquadCoefficients.Identity;
         var boosts = active ? sound!.BoostFilters() : [];
         for (var i = 0; i < 3; i++)
             _filters[ParametricEq.BandCount + i].Coefficients = i < boosts.Count ? Coefficients(boosts[i]) : BiquadCoefficients.Identity;
+
+        var smart = !Voice && sound is { GlobalEnableState: true, SmartVolume.Enabled: true };
+        if (smart && !_smartVolumeOn)
+            _smartVolume.Reset();
+        _smartVolumeOn = smart;
+        if (smart)
+        {
+            _smartVolume.TargetLufs = SmartVolumeProcessor.TargetFor(sound!.SmartVolume.Loudness);
+            _smartVolume.Amount = sound.SmartVolume.VolumeLevel;
+        }
     }
 
     BiquadCoefficients Coefficients(EqFilter? f) => f is { Enabled: true }

@@ -34,6 +34,7 @@ public sealed class AudioEngine : IDisposable
     readonly Dictionary<Channel, ChannelMix> _mixes = new();
     readonly Dictionary<string, OutputDevice> _outputs = new();
     VoiceProcessor? _voice;
+    VoiceProcessor? _chatVoice;
     SoundSettings? _voiceSound;
     bool _disposed;
 
@@ -85,6 +86,8 @@ public sealed class AudioEngine : IDisposable
             _mixes[channel] = mix;
             if (_slots.TryGetValue(channel, out var slot))
                 slot.Input.Processor.Mix = mix;
+            if (channel == Channel.Chat && _chatVoice is not null)
+                _chatVoice.Sound = mix.Sound;
         }
     }
 
@@ -127,8 +130,11 @@ public sealed class AudioEngine : IDisposable
         {
             if (_voiceSound?.AcousticEchoCancelingState == true && route.EchoReferenceId is { } referenceId)
                 echoReference = _enumerator.GetDevice(referenceId);
-            options = new CaptureOptions(EchoReference: echoReference, Voice: Voice(output.SampleRate));
+            options = new CaptureOptions(EchoReference: echoReference, Voice: _voice ??= CreateVoice(output.SampleRate, _voiceSound));
         }
+        else if (route.Channel == Channel.Chat)
+            // Incoming voices get the voice chain too (noise cancelling, gate, EQ, compressor), on the capture thread.
+            options = new CaptureOptions(Loopback: true, Voice: _chatVoice ??= CreateVoice(output.SampleRate, _mixes.GetValueOrDefault(Channel.Chat)?.Sound));
         else
             options = new CaptureOptions(Loopback: true);
         CaptureSource capture;
@@ -144,6 +150,7 @@ public sealed class AudioEngine : IDisposable
             var reader = new DriftReader(capture.Ring, target, output.Bus.MaxFramesPerRead);
             var processor = new ChannelProcessor(output.SampleRate, MixBus.Channels)
             {
+                Voice = route.Channel == Channel.Chat,
                 Mix = _mixes.GetValueOrDefault(route.Channel, ChannelMix.Default),
             };
             var input = new BusInput(route.Channel.ToString(), reader, processor);
@@ -214,25 +221,23 @@ public sealed class AudioEngine : IDisposable
             _outputs.Clear();
             _voice?.Dispose();
             _voice = null;
+            _chatVoice?.Dispose();
+            _chatVoice = null;
         }
         _enumerator.Dispose();
     }
 
-    /// <summary>The mic's voice chain, made once (noise cancelling needs the virtual mic's rate to match the model's).</summary>
-    VoiceProcessor Voice(int sampleRate)
+    /// <summary>A voice chain with its own noise-cancelling model (it keeps state, so the mic and Chat can't share one).</summary>
+    static VoiceProcessor CreateVoice(int sampleRate, SoundSettings? sound)
     {
-        if (_voice is null)
+        var suppressor = DeepFilterSuppressor.TryCreate();
+        if (suppressor is not null && suppressor.SampleRate != sampleRate)
         {
-            var suppressor = DeepFilterSuppressor.TryCreate();
-            if (suppressor is not null && suppressor.SampleRate != sampleRate)
-            {
-                Log.Warn($"Noise cancelling needs {suppressor.SampleRate} Hz; the virtual mic runs at {sampleRate} Hz");
-                suppressor.Dispose();
-                suppressor = null;
-            }
-            _voice = new VoiceProcessor(sampleRate, suppressor) { Sound = _voiceSound };
+            Log.Warn($"Noise cancelling needs {suppressor.SampleRate} Hz; this device runs at {sampleRate} Hz");
+            suppressor.Dispose();
+            suppressor = null;
         }
-        return _voice;
+        return new VoiceProcessor(sampleRate, suppressor) { Sound = sound };
     }
 
     sealed record Slot(ChannelRoute Route, CaptureSource Capture, OutputDevice Output, BusInput Input, MMDevice? EchoReference);
