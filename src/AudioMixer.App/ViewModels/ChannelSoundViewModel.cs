@@ -60,12 +60,16 @@ public sealed partial class ChannelSoundViewModel : ObservableObject
         _engineCanCancelNoise = canCancelNoise;
         _engineCanSpatialize = canSpatialize;
         OnPropertyChanged(nameof(SpatialAvailable));
+        OnPropertyChanged(nameof(SpatialExtrasAvailable));
         OnPropertyChanged(nameof(ImpactReductionAvailable));
         OnPropertyChanged(nameof(NoiseCancelAvailable));
     }
 
     /// <summary>AudioMixer's engine needs Steam Audio for spatial audio (tools/build-native.ps1).</summary>
     public bool SpatialAvailable => !_onOwnEngine || _engineCanSpatialize;
+
+    /// <summary>Speaker distance and speakers mode aren't in AudioMixer's spatial audio yet (headphones, positions and tuning are).</summary>
+    public bool SpatialExtrasAvailable => !_onOwnEngine;
 
     /// <summary>Impact (keystroke) reduction isn't in AudioMixer's engine yet.</summary>
     public bool ImpactReductionAvailable => !_onOwnEngine;

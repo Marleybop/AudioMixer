@@ -668,19 +668,25 @@
                                             <TextBlock Style="{StaticResource EffectHint}" Text="Makes sound come from around you instead of inside your head."/>
                                             <StackPanel IsEnabled="{Binding SpatialOn}" Visibility="{Binding SpatialAvailable, Converter={StaticResource BoolToVis}}">
                                                 <ListBox Style="{StaticResource Options}" Margin="0,10,0,0" ItemsSource="{x:Static vm:ChannelSoundViewModel.SpatialModeOptions}"
-                                                         SelectedValue="{Binding SpatialMode}" AutomationProperties.Name="Spatial audio mode"/>
+                                                         SelectedValue="{Binding SpatialMode}" AutomationProperties.Name="Spatial audio mode"
+                                                         IsEnabled="{Binding SpatialExtrasAvailable}"/>
                                                 <DockPanel Margin="0,10,0,0">
                                                     <TextBlock DockPanel.Dock="Right" Text="Immersion" Style="{StaticResource Label}" FontSize="12"/>
                                                     <TextBlock Text="Performance" Style="{StaticResource Label}" FontSize="12"/>
                                                 </DockPanel>
                                                 <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding SpatialTuning}" Minimum="-12" Maximum="0" SmallChange="0.5" ResetValue="-6"
                                                             AutomationProperties.Name="Spatial tuning, performance to immersion"/>
-                                                <DockPanel Margin="0,10,0,0">
-                                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Mono}" Text="{Binding SpatialDistance, StringFormat={}{0:0}%}"/>
-                                                    <TextBlock Text="Distance" Style="{StaticResource Label}" FontSize="12"/>
-                                                </DockPanel>
-                                                <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding SpatialDistance}" Maximum="100" SmallChange="5" ResetValue="100"
-                                                            AutomationProperties.Name="Speaker distance"/>
+                                                <StackPanel IsEnabled="{Binding SpatialExtrasAvailable}">
+                                                    <DockPanel Margin="0,10,0,0">
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Mono}" Text="{Binding SpatialDistance, StringFormat={}{0:0}%}"/>
+                                                        <TextBlock Text="Distance" Style="{StaticResource Label}" FontSize="12"/>
+                                                    </DockPanel>
+                                                    <c:LevelBar Style="{StaticResource ValueBar}" Value="{Binding SpatialDistance}" Maximum="100" SmallChange="5" ResetValue="100"
+                                                                AutomationProperties.Name="Speaker distance"/>
+                                                </StackPanel>
+                                                <TextBlock Style="{StaticResource EffectHint}" Margin="0,6,0,0"
+                                                           Text="Speakers mode and distance aren't in AudioMixer's engine yet; headphones, tuning and speaker positions are."
+                                                           Visibility="{Binding SpatialExtrasAvailable, Converter={StaticResource InvertVis}}"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>

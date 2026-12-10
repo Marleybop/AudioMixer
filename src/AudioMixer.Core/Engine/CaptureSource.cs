@@ -94,7 +94,21 @@ public sealed class CaptureSource : IDisposable
 
     public void Start() => _recorder.StartRecording();
 
+    // The capture callback runs under this lock, and Dispose takes it to mark the source closed: once Dispose returns, no
+    // callback is still running or will run, so the native noise-cancelling and spatial objects it used can be freed.
+    readonly object _gate = new();
+    bool _closed;
+
     void OnData(ReadOnlySpan<byte> data, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)
+    {
+        lock (_gate)
+        {
+            if (!_closed)
+                Process(data, flags);
+        }
+    }
+
+    void Process(ReadOnlySpan<byte> data, AudioClientBufferFlags flags)
     {
         var channels = _format.Channels;
         var sampleCount = data.Length / (_format.BitsPerSample / 8);
@@ -142,7 +156,7 @@ public sealed class CaptureSource : IDisposable
     /// <summary>Runs the voice chain, if any, on the mono mix of the two channels, then hands the audio over.</summary>
     void Deliver(Span<float> stereo)
     {
-        if (_voice is not null)
+        if (_voice?.Prepare() == true)
         {
             var frames = stereo.Length / 2;
             Grow(ref _mono, frames);
@@ -175,6 +189,8 @@ public sealed class CaptureSource : IDisposable
     public void Dispose()
     {
         Interlocked.Exchange(ref _stopped, 1);
+        lock (_gate)
+            _closed = true;
         try { _recorder.StopRecording(); }
         catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
         _recorder.Dispose();

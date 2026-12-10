@@ -103,6 +103,17 @@ public class VoiceProcessorTests
     }
 
     [Fact]
+    public void Says_when_it_would_change_nothing_so_stereo_can_stay_stereo()
+    {
+        var processor = new VoiceProcessor(48000) { Sound = Voice(_ => { }) };
+        Assert.False(processor.Prepare());
+        processor.Sound = Voice(s => s.VolumeStabilizerState = new Effect(true, 0.5f));
+        Assert.True(processor.Prepare());
+        processor.Sound = Voice(s => s.ParametricEQ.Filters[0] = new EqFilter(true, 1000, FilterType.Peaking, 3, 1));
+        Assert.True(processor.Prepare());
+    }
+
+    [Fact]
     public void Flat_settings_pass_the_voice_through()
     {
         var processor = new VoiceProcessor(48000) { Sound = Voice(_ => { }) };
