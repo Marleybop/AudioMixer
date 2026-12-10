@@ -1,0 +1,19 @@
+[package]
+name = "audiomixer_denoise"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "AudioMixer's noise cancelling: a panic-safe C interface to DeepFilterNet 3."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# DeepFilterNet's Rust library at a pinned release, checked out by tools/build-native.ps1 (MIT or Apache-2.0).
+deep_filter = { path = ".deps/DeepFilterNet/libDF", default-features = false, features = ["tract"] }
+ndarray = "0.15"
+
+[profile.release]
+lto = true
+codegen-units = 1

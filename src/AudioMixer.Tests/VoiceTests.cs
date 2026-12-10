@@ -80,6 +80,9 @@ public class VoiceProcessorTests
         public int FrameSize => frameSize;
         public int LatencySamples => 0;
         public int Frames { get; private set; }
+        public float Strength { get; private set; } = -1;
+
+        public void SetStrength(float amount) => Strength = amount;
 
         public void ProcessFrame(Span<float> frame)
         {
@@ -123,12 +126,12 @@ public class VoiceProcessorTests
     }
 
     [Fact]
-    public void Noise_cancelling_mix_blends_in_the_original()
+    public void Noise_cancelling_strength_goes_to_the_model()
     {
-        var processor = new VoiceProcessor(48000, new HalfVolume(480)) { Sound = Voice(s => s.NoiseCancelingState = new Effect(true, 0.5f)) };
-        var audio = Enumerable.Repeat(0.4f, 960).ToArray();
-        processor.Process(audio);
-        Assert.Equal(0.5f * 0.2f + 0.5f * 0.4f, audio[900], 0.0001f);
+        var suppressor = new HalfVolume(480);
+        var processor = new VoiceProcessor(48000, suppressor) { Sound = Voice(s => s.NoiseCancelingState = new Effect(true, 0.5f)) };
+        processor.Process(new float[480]);
+        Assert.Equal(0.5f, suppressor.Strength);
     }
 
     [Fact]

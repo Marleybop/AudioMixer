@@ -14,6 +14,9 @@ public interface INoiseSuppressor : IDisposable
     /// <summary>Delay it adds, in samples.</summary>
     int LatencySamples { get; }
 
+    /// <summary>How hard to clean, 0…1.</summary>
+    void SetStrength(float amount);
+
     /// <summary>Cleans one mono frame of exactly <see cref="FrameSize"/> samples in place.</summary>
     void ProcessFrame(Span<float> frame);
 }
@@ -31,12 +34,10 @@ public sealed class VoiceProcessor : IDisposable
     readonly Biquad[] _eq;
     readonly INoiseSuppressor? _suppressor;
     readonly float[] _frame;
-    readonly float[] _dry;
     int _framed;
     SoundSettings? _sound;
     SoundSettings? _applied;
     bool _gateOn, _compressorOn, _suppressorOn, _active;
-    float _suppressorMix;
 
     /// <param name="suppressor">AI noise cancelling, if available (its sample rate must match).</param>
     public VoiceProcessor(double sampleRate, INoiseSuppressor? suppressor = null)
@@ -49,7 +50,6 @@ public sealed class VoiceProcessor : IDisposable
         _eq = Enumerable.Range(0, ParametricEq.BandCount).Select(_ => new Biquad(1)).ToArray();
         _suppressor = suppressor;
         _frame = new float[suppressor?.FrameSize ?? 1];
-        _dry = new float[suppressor?.FrameSize ?? 1];
     }
 
     /// <summary>True if AI noise cancelling is available (its library loaded).</summary>
@@ -96,7 +96,8 @@ public sealed class VoiceProcessor : IDisposable
 
     /// <summary>
     /// Runs noise cancelling in fixed frames. Output lags input by one frame: each call hands back the frames finished so
-    /// far, so the delay is constant rather than depending on how the capture packets fall.
+    /// far, so the delay is constant rather than depending on how the capture packets fall. The slider sets how hard
+    /// the model cleans; it isn't a dry/wet blend, which would smear because the model adds delay.
     /// </summary>
     void Suppress(Span<float> mono)
     {
@@ -104,9 +105,8 @@ public sealed class VoiceProcessor : IDisposable
         for (var i = 0; i < mono.Length; i++)
         {
             var input = mono[i];
-            mono[i] = _suppressorMix * _frame[_framed] + (1 - _suppressorMix) * _dry[_framed];
+            mono[i] = _frame[_framed];
             _frame[_framed] = input;
-            _dry[_framed] = input;
             if (++_framed < frameSize)
                 continue;
             _framed = 0;
@@ -122,7 +122,8 @@ public sealed class VoiceProcessor : IDisposable
             return;
         var s = sound!;
         _suppressorOn = _suppressor is not null && s.NoiseCancelingState.Enabled;
-        _suppressorMix = Math.Clamp(s.NoiseCancelingState.Value, 0, 1);
+        if (_suppressorOn)
+            _suppressor!.SetStrength(s.NoiseCancelingState.Value);
         _gateOn = s.NoiseGateState.Enabled || s.AutomaticNoiseGateState.Enabled;
         _gate.Automatic = s.AutomaticNoiseGateState.Enabled;
         _gate.ThresholdDb = Math.Clamp(s.NoiseGateState.Value, -60, -10);
