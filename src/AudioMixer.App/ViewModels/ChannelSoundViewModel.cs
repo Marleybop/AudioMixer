@@ -233,13 +233,7 @@ public sealed partial class ChannelSoundViewModel : ObservableObject
         }
     }
 
-    // Sonar's boosts are fixed filters inside the APO: bass 80 Hz, voice 2 kHz, treble 8 kHz.
-    public IReadOnlyList<EqFilter> BoostFilters => IsVoice || !_s.ParametricEQ.Enabled ? [] :
-    [
-        new EqFilter(_s.BassBoostState.Enabled, 80, FilterType.Peaking, _s.BassBoostState.Value, 2.0f),
-        new EqFilter(_s.VoiceClarityState.Enabled, 2000, FilterType.Peaking, _s.VoiceClarityState.Value, 2.87f),
-        new EqFilter(_s.TrebleBoostState.Enabled, 8000, FilterType.Peaking, _s.TrebleBoostState.Value, 2.0f),
-    ];
+    public IReadOnlyList<EqFilter> BoostFilters => IsVoice ? [] : _s.BoostFilters();
 
     public double BassBoost { get => _s.BassBoostState.Value; set => Set(_s.BassBoostState.Value, (float)Math.Round(value, 1), v => _s.BassBoostState.Value = v); }
     public double VoiceBoost { get => _s.VoiceClarityState.Value; set => Set(_s.VoiceClarityState.Value, (float)Math.Round(value, 1), v => _s.VoiceClarityState.Value = v); }
