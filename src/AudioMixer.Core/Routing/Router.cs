@@ -1,5 +1,6 @@
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Sonar;
 
@@ -282,9 +283,9 @@ public sealed class Router : IDisposable
         {
             _sonar.SetChatMixBalance(SonarEngine.BalanceFromDial(dial.Game, dial.Chat));
         }
-        catch (Exception)
+        catch (Exception e)
         {
-            // Transient; the next dial event retries.
+            Log.Warn("Couldn't apply ChatMix", e); // transient; the next dial event retries
         }
     }
 
@@ -294,6 +295,8 @@ public sealed class Router : IDisposable
             || state.SonarActive != State.SonarActive || state.MicBridgeRunning != State.MicBridgeRunning
             || state.Headset != State.Headset || !state.Problems.SequenceEqual(State.Problems)
             || state.ChannelOutputs.Any(kv => !State.ChannelOutputs.TryGetValue(kv.Key, out var old) || old?.Id != kv.Value?.Id);
+        foreach (var problem in state.Problems.Except(State.Problems))
+            Log.Warn(problem);
         State = state;
         if (changed)
             StateChanged?.Invoke(this, state);

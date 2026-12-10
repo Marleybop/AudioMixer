@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AudioMixer.Core.Diagnostics;
 using HidSharp;
 
 namespace AudioMixer.Core.Headset;
@@ -16,7 +17,12 @@ public sealed class NovaProWireless : IDisposable
     static readonly TimeSpan MinCommandGap = TimeSpan.FromMilliseconds(50); // the device can't take commands faster
 
     readonly object _writeLock = new();
-    readonly ConcurrentDictionary<byte, ConcurrentBag<TaskCompletionSource<byte[]>>> _pending = new();
+    // Replies waited for, by command. Guarded by its own lock so a waiter can never be added to a list that a reply has
+    // just taken away (it would then time out with the answer already in hand).
+    readonly Dictionary<byte, List<TaskCompletionSource<byte[]>>> _pending = new();
+    // Every write goes through one queue and one thread: writes stay in order and keep the gap the device needs, and no
+    // caller (the UI thread included) ever waits on that gap.
+    readonly BlockingCollection<Write> _writes = new();
     readonly CancellationTokenSource _cts = new();
     HidStream? _command;
     HidStream? _sync;
@@ -39,6 +45,7 @@ public sealed class NovaProWireless : IDisposable
 
     public NovaProWireless()
     {
+        new Thread(WriteLoop) { IsBackground = true, Name = "NovaPro HID writer" }.Start();
         DeviceList.Local.Changed += (_, _) => TryConnect();
         _ = Task.Run(PollLoop);
     }
@@ -87,8 +94,9 @@ public sealed class NovaProWireless : IDisposable
                     HandleReport(buffer.AsSpan(0, n).ToArray());
             }
         }
-        catch (Exception) when (!_cts.IsCancellationRequested)
+        catch (Exception e) when (!_cts.IsCancellationRequested)
         {
+            Log.Warn("Lost the base station", e);
             Disconnect();
         }
         catch (Exception)
@@ -100,9 +108,14 @@ public sealed class NovaProWireless : IDisposable
     {
         ReportReceived?.Invoke(this, report);
         var command = report[1];
-        if (report[0] == NovaProProtocol.ReportId && _pending.TryRemove(command, out var waiters))
-            foreach (var waiter in waiters)
+        if (report[0] == NovaProProtocol.ReportId)
+        {
+            List<TaskCompletionSource<byte[]>>? waiters;
+            lock (_pending)
+                _pending.Remove(command, out waiters);
+            foreach (var waiter in waiters ?? [])
                 waiter.TrySetResult(report);
+        }
 
         switch (command)
         {
@@ -141,7 +154,7 @@ public sealed class NovaProWireless : IDisposable
     async Task RefreshStatus()
     {
         try { await QueryAsync(NovaProProtocol.WirelessSettings); }
-        catch (Exception) { }
+        catch (Exception e) { Log.Warn("Couldn't read the headset status", e); }
     }
 
     async Task PollLoop()
@@ -162,7 +175,12 @@ public sealed class NovaProWireless : IDisposable
     {
         // Several callers may query the same command at once; one reply answers all of them.
         var waiter = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending.GetOrAdd(command, _ => []).Add(waiter);
+        lock (_pending)
+        {
+            if (!_pending.TryGetValue(command, out var waiters))
+                _pending[command] = waiters = [];
+            waiters.Add(waiter);
+        }
         Send(command);
         var done = await Task.WhenAny(waiter.Task, Task.Delay(QueryTimeout));
         if (done != waiter.Task)
@@ -182,61 +200,90 @@ public sealed class NovaProWireless : IDisposable
     public async Task<BaseUxSettings> GetUxSettingsAsync() =>
         BaseUxSettings.FromReport(await QueryAsync(NovaProProtocol.UxSettings));
 
-    /// <summary>Sends a command with optional parameter bytes. Refuses anything not on the allowlist.</summary>
+    /// <summary>
+    /// Queues a command with optional parameter bytes and returns at once; commands go out in the order they're sent.
+    /// Refuses anything not on the allowlist.
+    /// </summary>
     public void Send(byte command, params byte[] parameters)
     {
         if (!NovaProProtocol.AllowedCommands.Contains(command))
             throw new InvalidOperationException($"Command 0x{command:X2} is not allowed.");
-        try
-        {
-            lock (_writeLock)
-            {
-                var stream = _command ?? throw new InvalidOperationException("Base station not connected.");
-                var report = new byte[stream.Device.GetMaxOutputReportLength()];
-                report[0] = NovaProProtocol.ReportId;
-                report[1] = command;
-                parameters.CopyTo(report, 2);
-                var wait = _lastWrite + MinCommandGap - DateTime.UtcNow;
-                if (wait > TimeSpan.Zero)
-                    Thread.Sleep(wait);
-                stream.Write(report);
-                _lastWrite = DateTime.UtcNow;
-            }
-        }
-        catch (IOException)
-        {
-            Disconnect();
-            throw;
-        }
+        var stream = _command ?? throw new InvalidOperationException("Base station not connected.");
+        var report = new byte[stream.Device.GetMaxOutputReportLength()];
+        report[0] = NovaProProtocol.ReportId;
+        report[1] = command;
+        parameters.CopyTo(report, 2);
+        Enqueue(new Write([report], Feature: false, Done: null));
     }
 
     /// <summary>Shows an image on the base station's screen until <see cref="ShowBaseStationScreen"/> (or its own UI redraws).</summary>
+    /// <remarks>Waits until the frame is written; call it off the UI thread.</remarks>
     public void DrawOled(OledFrame frame)
     {
-        lock (_writeLock)
+        var stream = _command ?? throw new InvalidOperationException("Base station not connected.");
+        var length = stream.Device.GetMaxFeatureReportLength();
+        var reports = frame.ToReports().Select(r =>
         {
-            var stream = _command ?? throw new InvalidOperationException("Base station not connected.");
-            var length = stream.Device.GetMaxFeatureReportLength();
-            try
+            var buffer = new byte[Math.Max(length, r.Length)];
+            r.CopyTo(buffer, 0);
+            return buffer;
+        }).ToArray();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Enqueue(new Write(reports, Feature: true, done));
+        if (!done.Task.Wait(QueryTimeout))
+            throw new TimeoutException("The base station didn't take the screen image in time.");
+        done.Task.GetAwaiter().GetResult(); // rethrows a write failure
+    }
+
+    void Enqueue(Write write)
+    {
+        try { _writes.Add(write); }
+        catch (InvalidOperationException) { throw new ObjectDisposedException(nameof(NovaProWireless)); }
+    }
+
+    void WriteLoop()
+    {
+        try
+        {
+            foreach (var write in _writes.GetConsumingEnumerable(_cts.Token))
             {
-                foreach (var report in frame.ToReports())
+                try
                 {
-                    var buffer = new byte[Math.Max(length, report.Length)];
-                    report.CopyTo(buffer, 0);
-                    var wait = _lastWrite + MinCommandGap - DateTime.UtcNow;
-                    if (wait > TimeSpan.Zero)
-                        Thread.Sleep(wait);
-                    stream.SetFeature(buffer);
-                    _lastWrite = DateTime.UtcNow;
+                    foreach (var report in write.Reports)
+                    {
+                        // Only this thread writes, so sleeping here holds nobody else up.
+                        var wait = _lastWrite + MinCommandGap - DateTime.UtcNow;
+                        if (wait > TimeSpan.Zero)
+                            Thread.Sleep(wait);
+                        lock (_writeLock)
+                        {
+                            var stream = _command ?? throw new InvalidOperationException("Base station not connected.");
+                            if (write.Feature)
+                                stream.SetFeature(report);
+                            else
+                                stream.Write(report);
+                        }
+                        _lastWrite = DateTime.UtcNow;
+                    }
+                    write.Done?.TrySetResult();
+                }
+                catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
+                {
+                    write.Done?.TrySetException(e);
+                    if (e is IOException)
+                    {
+                        Log.Warn($"Couldn't write 0x{write.Reports[0][1]:X2} to the base station", e);
+                        Disconnect();
+                    }
                 }
             }
-            catch (IOException)
-            {
-                Disconnect();
-                throw;
-            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
+
+    sealed record Write(byte[][] Reports, bool Feature, TaskCompletionSource? Done);
 
     /// <summary>Gives the screen back to the base station's own display.</summary>
     public void ShowBaseStationScreen() => Send(NovaProProtocol.ReloadDisplay);
@@ -298,14 +345,18 @@ public sealed class NovaProWireless : IDisposable
         _command = null;
         _sync = null;
         _status = null;
-        foreach (var waiter in _pending.Values.SelectMany(w => w))
-            waiter.TrySetCanceled();
-        _pending.Clear();
+        lock (_pending)
+        {
+            foreach (var waiter in _pending.Values.SelectMany(w => w))
+                waiter.TrySetCanceled();
+            _pending.Clear();
+        }
     }
 
     public void Dispose()
     {
         _cts.Cancel();
+        _writes.CompleteAdding();
         lock (_writeLock)
             DisconnectLocked();
     }

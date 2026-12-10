@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using AudioMixer.Core.Diagnostics;
 
 namespace AudioMixer.Core.Sonar;
 
@@ -29,6 +30,8 @@ public sealed class SonarEngine : IDisposable
         @"C:\Program Files\SteelSeries\GG\apps\sonar\Sonar.APOAPI.dll",
         @"C:\Program Files\SteelSeries\GG\apps\sonar\driver\apoDriverPackage\Sonar.APOAPI.dll",
     ];
+
+    static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(2);
 
     readonly BlockingCollection<Action> _queue = new();
     readonly Thread _thread;
@@ -68,6 +71,7 @@ public sealed class SonarEngine : IDisposable
         catch (Exception e)
         {
             error = $"Failed to open Sonar APO API: {e.Message}";
+            Log.Warn("Couldn't open the Sonar APO API", e);
             return null;
         }
     }
@@ -289,6 +293,9 @@ public sealed class SonarEngine : IDisposable
             try { tcs.SetResult(func()); }
             catch (Exception e) { tcs.SetException(e); }
         });
+        // A hung call into the APO must not hang the caller (often the UI thread) with it.
+        if (!tcs.Task.Wait(CallTimeout))
+            throw new TimeoutException("The Sonar APO didn't answer in time.");
         return tcs.Task.GetAwaiter().GetResult();
     }
 

@@ -8,6 +8,8 @@ version can change how things work.
 ### Added
 - **Clock** for the base station screen: the time and date, 12- or 24-hour (or as Windows is set), with seconds if you want them. It
   also takes a turn in "Take turns".
+- **A log** in `%LOCALAPPDATA%\AudioMixer\logs`, so problems (the base station dropping out, the weather or the screen failing) leave a
+  trace instead of vanishing. A message that repeats is written once a minute.
 
 ### Fixed
 - Nothing was routed through AudioMixer after GG was quit from its tray icon: GG turns all of Sonar's devices off in Windows when
@@ -16,6 +18,16 @@ version can change how things work.
 - Setting up the CPU temperature reader again (e.g. after updating AudioMixer) could crash and leave the reader broken, because
   AudioMixer restarted the old reader while its files were being replaced. Setup now pauses the reader's task first, and reports a
   failure instead of crashing.
+- **Security:** the CPU temperature setup, which runs as administrator, wrote its scheduled-task file to your Temp folder before
+  registering it, so another program running as you could have swapped the file and had its own command run as administrator. The
+  file now goes in the admin-only install folder.
+- The window could stall on base station changes and EQ drags: every write to the base station waited out the device's gap
+  between commands on the calling thread. Writes now go through one background queue, in order. A hung call into Sonar's audio
+  engine now gives up after 2 seconds instead of freezing the window.
+- A base station reply could be missed when two reads of the same thing overlapped, so a read timed out with the answer already
+  there.
+- Saving settings rebuilt them from what the window shows, so any setting the window doesn't show was reset. It now changes only
+  what the window edits.
 
 ## [0.1.0] - 2026-10-19
 

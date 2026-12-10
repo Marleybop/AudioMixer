@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using AudioMixer.App.Services;
 using AudioMixer.App.ViewModels;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Stats;
 using H.NotifyIcon;
 using H.NotifyIcon.Core;
@@ -26,6 +27,11 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // The elevated modes never write the log: it lives in a folder the user can redirect, and an administrator
+        // appending to a file there could be pointed at any file on the PC.
+        if (e.Args.Any(a => a is "--sensors" or "--install-sensors" or "--remove-sensors"))
+            Log.Enabled = false;
 
         // The elevated CPU temperature reader, started by its scheduled task, and the one-time setup of that task.
         // Both run without any window, next to the normal copy.
@@ -61,10 +67,19 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(ShowWindow);
         }) { IsBackground = true }.Start();
 
+        Log.Info($"AudioMixer {typeof(App).Assembly.GetName().Version} starting");
         DispatcherUnhandledException += (_, args) =>
         {
+            Log.Error("Unhandled error on the UI thread", args.Exception);
             MessageBox.Show(args.Exception.Message, "AudioMixer error", MessageBoxButton.OK, MessageBoxImage.Warning);
             args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            Log.Error("Unhandled error on a background thread", args.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Log.Error("Unobserved task error", args.Exception);
+            args.SetObserved();
         };
 
         _host = new AppHost();

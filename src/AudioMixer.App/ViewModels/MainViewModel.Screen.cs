@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using AudioMixer.App.Services;
 using AudioMixer.Core.Config;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Stats;
 using AudioMixer.Core.Weather;
@@ -133,11 +134,13 @@ public sealed partial class MainViewModel
     void UpdateOled() => _oled.Update(new WidgetState(HeadsetOn, HeadsetBattery, SpareBattery,
         _status?.Charge == ChargeState.Charging, IsMicSilenced, HeadsetVolume, BaseAudioSettings.MaxVolume));
 
-    /// <summary>Hands the base station's screen back when AudioMixer quits.</summary>
+    /// <summary>Hands the base station's screen back and lets go of everything when AudioMixer quits.</summary>
     public void Shutdown()
     {
         _feeds.Dispose();
         _oled.Release();
+        _screensWatcher?.Dispose();
+        _monitor.Dispose();
     }
 
     // ---- Pictures ----
@@ -183,7 +186,7 @@ public sealed partial class MainViewModel
             _screensWatcher.Changed += changed;
             _screensWatcher.Renamed += (_, _) => _ui.BeginInvoke(RefreshScreenImages);
         }
-        catch (Exception) { }
+        catch (Exception e) { Log.Warn("Couldn't watch the Screens folder", e); }
     }
 
     partial void OnSelectedScreenImageChanged(string? value)

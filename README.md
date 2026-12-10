@@ -58,6 +58,11 @@ dotnet build src/AudioMixer.slnx -c Release
 - `notes/FINDINGS.md`: my notes on the base station protocol and the Sonar engine, with how sure I am of each.
 - `tools/make_icon.py`: draws the app icon (needs Pillow).
 
+## Logs
+
+AudioMixer writes a log to `%LOCALAPPDATA%\AudioMixer\logs\audiomixer.log` (one older copy is kept as `audiomixer.1.log`). The
+administrator-run CPU temperature reader writes no log.
+
 ## Safety
 
 The app only sends the base station the setting commands on an allowlist (`NovaProProtocol.AllowedCommands`). Firmware update, bootloader and reset commands are refused in code. Use GG for firmware updates.

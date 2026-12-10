@@ -30,3 +30,6 @@ notes/HANDOFF.md
 
 # Release builds (tools/publish.ps1)
 dist/
+
+# Private research and plans
+notes/STANDALONE-RESEARCH.md
