@@ -5,7 +5,7 @@ namespace AudioMixer.Core.Engine;
 
 /// <summary>
 /// Turns the knobs of AudioMixer's own engine. Volume and mute live in the config (Sonar kept them in its APO); the first
-/// time, they're taken over from what Sonar had. The mic still runs on Sonar for now, so its sound goes there.
+/// time, they're taken over from what Sonar had. The mic's voice chain runs in the engine too; its volume and mute stay Windows' own (the virtual mic device).
 /// </summary>
 public sealed class EngineChannelControl : IChannelControl
 {
@@ -40,6 +40,8 @@ public sealed class EngineChannelControl : IChannelControl
                 _sounds[channel] = sound.Clone();
             Push(channel);
         }
+        if (_config().ForChannel(Channel.Mic).Sound is { } mic)
+            _engine.SetVoiceSound(mic.Clone());
         if (tookOver)
             _changed(); // keep what was taken over from Sonar
     }
@@ -80,7 +82,8 @@ public sealed class EngineChannelControl : IChannelControl
     {
         if (channel == Channel.Mic)
         {
-            _sonar.ApplySound(channel, settings, force);
+            // The mic's processing runs in the engine now; Sonar's is switched off while it does.
+            _engine.SetVoiceSound(settings.Clone());
             return;
         }
         // A private copy: the window keeps editing its own object while the audio thread reads this one.

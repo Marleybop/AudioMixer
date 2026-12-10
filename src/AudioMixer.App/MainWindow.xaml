@@ -1150,7 +1150,7 @@
                                 <CheckBox Style="{StaticResource Switch}" FontWeight="Normal" Content="Use AudioMixer's own engine (preview)"
                                           IsChecked="{Binding UseOwnEngine}"/>
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                                           Text="Plays Game, Chat, Media and Aux itself, with lower latency than Sonar. The mic stays on Sonar for now. If AudioMixer closes, the channels go back to Sonar."/>
+                                           Text="Plays Game, Chat, Media, Aux and the mic itself, with lower latency than Sonar, and cleans the mic with its own noise cancelling. Not yet: spatial audio, smart volume and the voice effects on Chat. If AudioMixer closes, everything goes back to Sonar."/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,16,0,0">

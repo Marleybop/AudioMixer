@@ -8,6 +8,14 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- Noise cancelling, built from source by tools/build-native.ps1. Optional: without it the app runs and shows
+       noise cancelling as unavailable. -->
+  <ItemGroup>
+    <Content Include="..\..\native\bin\audiomixer_denoise.dll;..\..\native\bin\DeepFilterNet3_onnx.tar.gz"
+             Condition="Exists('..\..\native\bin\audiomixer_denoise.dll')"
+             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="HidSharp" Version="2.6.4" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
