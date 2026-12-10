@@ -9,6 +9,7 @@ using NAudio.Wave;
 /// 1. Channel map: a tone on each playback channel in turn must come back on the same channel.
 /// 2. Continuity: a steady tone for the given seconds (default 5) must arrive at unity with no gaps.
 /// 3. Latency: clicks timed from the playback device's loopback to where they arrive.
+/// 4. For a cable (a recording device given): it works when playback starts first, and is silent once playback stops.
 /// With --volume=N the playback device's Windows volume is set to N % for the run (and put back), and the continuity
 /// check expects the level to drop by that volume's dB.
 /// </summary>
@@ -50,6 +51,8 @@ static class CableCheckCommand
             // With a volume set, only the level matters: the channel map and latency are the same at any volume.
             var ok = volumeArg is not null || await ChannelMap(player, recorder, loopback);
             ok &= await Continuity(player, recorder, loopback, seconds, expected);
+            if (!loopback)
+                ok &= await StartStop(player, recorder, expected);
             if (volumeArg is null)
                 ok &= await Latency(player, recorder, loopback);
             Console.WriteLine(ok ? "PASS" : "FAIL");
@@ -104,6 +107,58 @@ static class CableCheckCommand
     }
 
     /// <summary>A steady tone on every channel: level at unity and no gaps (10 ms blocks far below the tone).</summary>
+    /// <summary>
+    /// For a cable: it must work when playback starts before recording (the other checks start recording first), and the
+    /// recording must be silent once playback stops.
+    /// </summary>
+    static async Task<bool> StartStop(MMDevice player, MMDevice recorder, double expected)
+    {
+        double whilePlaying;
+        using (var tone = new WasapiPlayerBuilder().WithDevice(player).WithSharedMode().Build())
+        {
+            var format = MixFormat(player);
+            tone.Init(new Tone(format.SampleRate, format.Channels, null));
+            tone.Play();
+            await Task.Delay(500);
+            whilePlaying = (await Record(recorder, 1000)).Tone;
+            tone.Stop();
+        }
+        await Task.Delay(300);
+        var afterStop = (await Record(recorder, 600)).Peak;
+        var good = Math.Abs(whilePlaying - expected) < 1 && afterStop == 0;
+        Console.WriteLine($"  playback started first: {whilePlaying:0.0} dB; after it stopped: peak {afterStop:0.000000} {(good ? "ok" : "BAD")}");
+        return good;
+    }
+
+    /// <summary>Records for a while on its own: the tone's level (dBFS) on the first channel and the raw peak.</summary>
+    static async Task<(double Tone, float Peak)> Record(MMDevice recorder, int milliseconds)
+    {
+        using var capture = new WasapiRecorderBuilder().WithDevice(recorder).WithSharedMode().Build();
+        var format = capture.WaveFormat;
+        var first = new List<float>();
+        var peak = 0f;
+        var buffer = new float[format.SampleRate * format.Channels];
+        capture.DataAvailable += (data, _, _, _) =>
+        {
+            var n = SampleConverter.ToFloat(data, format, buffer);
+            lock (first)
+                for (var i = 0; i < n; i++)
+                {
+                    peak = Math.Max(peak, Math.Abs(buffer[i]));
+                    if (i % format.Channels == 0)
+                        first.Add(buffer[i]);
+                }
+        };
+        capture.StartRecording();
+        await Task.Delay(milliseconds);
+        capture.StopRecording();
+        lock (first)
+        {
+            var size = Math.Min(format.SampleRate / 5, first.Count / 2);
+            return (size <= 0 ? -200 : Goertzel(first, first.Count / 2 - size / 2, size, format.SampleRate), peak);
+        }
+    }
+
     static async Task<bool> Continuity(MMDevice player, MMDevice recorder, bool loopback, int seconds, double expected)
     {
         var blocks = new List<double>();

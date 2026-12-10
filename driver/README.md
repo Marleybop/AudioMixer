@@ -24,6 +24,14 @@ How it works:
   30 ms, sends silence when nothing is playing into Mic Feed, and keeps whole audio frames together so channels never
   swap.
 
+- Copy-protected audio played into Mic Feed isn't passed on: the microphone gets silence for it, as Windows requires.
+
+Known limits:
+
+- An app that plays in exclusive mode bypasses Windows' mixer, so loopback captures nothing from it on that channel.
+- Windows could pick Mic Feed as the default playback device, which would send all system sound to the microphone.
+  AudioMixer needs to keep it from being the default.
+
 ## Build
 
 Needs Visual Studio 2022 with the "Windows Driver Kit" component and WDK 10.0.26100. (Microsoft's current samples

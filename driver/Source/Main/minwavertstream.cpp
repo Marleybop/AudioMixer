@@ -198,6 +198,7 @@ Return Value:
     m_ulPin = 0;
     m_bUnregisterStream = FALSE;
     m_bCapture = FALSE;
+    m_bCopyProtected = FALSE;
     m_ulDmaBufferSize = 0;
     m_pDmaBuffer = NULL;
     m_ulNotificationsPerBuffer = 0;
@@ -1451,7 +1452,8 @@ ByteDisplacement - # of bytes to process.
 
 --*/
 {
-    if (m_pMiniport->m_DeviceType != eMicFeedDevice)
+    // Copy-protected audio isn't passed on: the microphone gets silence for it (an underrun, as if nothing played).
+    if (m_pMiniport->m_DeviceType != eMicFeedDevice || m_bCopyProtected)
     {
         return;
     }
@@ -1524,6 +1526,9 @@ Return Value:
     // stream indicates that the stream is CopyProtected, stop writing to disk.
     //
     m_SaveData.Disable(drmRights->CopyProtect);
+
+    // Likewise the mic feed must not pass copy-protected audio on to the microphone.
+    m_bCopyProtected = drmRights->CopyProtect ? TRUE : FALSE;
 
     //
     // From MSDN:

@@ -84,6 +84,7 @@ protected:
     CMiniportWaveRT*            m_pMiniport;
     ULONG                       m_ulPin;
     BOOLEAN                     m_bCapture;
+    BOOLEAN                     m_bCopyProtected;   // DRM: this stream's audio must not be copied anywhere
     BOOLEAN                     m_bUnregisterStream;
     ULONG                       m_ulDmaBufferSize;
     BYTE*                       m_pDmaBuffer;
