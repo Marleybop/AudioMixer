@@ -25,11 +25,13 @@ public sealed class EngineChannelControl : IChannelControl
         _sonar = sonar;
         _config = config;
         _changed = changed;
+        var tookOver = false;
         foreach (var channel in Playback)
         {
             var c = _config().ForChannel(channel);
             if (c.Volume is null)
             {
+                tookOver = true;
                 // First time on our engine: start from Sonar's volume and mute rather than jumping to full.
                 c.Volume = Try(() => _sonar.GetVolume(channel), 1f);
                 c.Muted = Try(() => _sonar.GetMute(channel), false);
@@ -38,6 +40,8 @@ public sealed class EngineChannelControl : IChannelControl
                 _sounds[channel] = sound.Clone();
             Push(channel);
         }
+        if (tookOver)
+            _changed(); // keep what was taken over from Sonar
     }
 
     static readonly Channel[] Playback = [Channel.Game, Channel.Chat, Channel.Media, Channel.Aux];

@@ -134,7 +134,7 @@ public sealed class Router : IDisposable
     {
         foreach (var wanted in priority)
         {
-            var endpoint = all.FirstOrDefault(e => e.Id == wanted.Id && e.Flow == flow);
+            var endpoint = DeviceMatch.Find(wanted, all, flow);
             if (endpoint is null || endpoint.State != EndpointState.Active || IsBlocked(endpoint))
                 continue;
             // The base station stays plugged in when the headset is off; only use it while the headset is on.
