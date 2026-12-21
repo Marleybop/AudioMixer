@@ -81,7 +81,7 @@ public sealed class CaptureSource : IDisposable
         // With spatial audio the surround channels are resampled as they are (Steam Audio runs at the output's rate);
         // otherwise they're folded to stereo first, which is cheaper.
         _resampleChannels = _spatial is not null ? _format.Channels : 2;
-        Ring = new AudioRing(MixBus.Channels, outputSampleRate); // one second
+        Ring = new AudioRing(MixBus.Channels, outputSampleRate, outputSampleRate); // one second
         _recorder.DataAvailable += OnData;
         _recorder.RecordingStopped += (_, e) => OnStopped(e.Exception);
     }
@@ -123,8 +123,15 @@ public sealed class CaptureSource : IDisposable
         }
     }
 
+    /// <summary>Packets Windows flagged as following a gap in capture (it couldn't deliver in time).</summary>
+    public long Discontinuities => Interlocked.Read(ref _discontinuities);
+    long _discontinuities;
+
     void Process(ReadOnlySpan<byte> data, AudioClientBufferFlags flags)
     {
+        // Counted only: no logging on the audio thread (it allocates and writes to disk). The host reads the counter.
+        if ((flags & AudioClientBufferFlags.DataDiscontinuity) != 0)
+            Interlocked.Increment(ref _discontinuities);
         // Read the device's mute every 10 packets (about every 100 ms); cheap, and needs no notification thread.
         if (_endpointVolume is not null && ++_packets % 10 == 0)
         {
