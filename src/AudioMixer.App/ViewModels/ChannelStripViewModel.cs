@@ -1,5 +1,6 @@
 using System.Windows.Media;
 using AudioMixer.Core.Audio;
+using AudioMixer.Core.Engine;
 using AudioMixer.Core.Sonar;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -79,15 +80,13 @@ public sealed partial class ChannelStripViewModel : ObservableObject
         Refresh();
     }
 
-    /// <summary>
-    /// A Sonar output channel. Its volume is the APO redirection gain, mapped with a square law so the bar
-    /// feels even to the ear.
-    /// </summary>
     public static System.Windows.Media.Color ColorOf(Channel channel) => ChannelColors[channel];
 
-    public static ChannelStripViewModel ForSonar(SonarEngine sonar, Channel channel, string name) => new(channel, name,
-        () => sonar.GetVolume(channel), v => sonar.SetVolume(channel, v),
-        () => sonar.GetMute(channel), m => sonar.SetMute(channel, m), squareLaw: true);
+    /// <summary>A playback channel. Its volume is a linear gain, mapped with a square law so the bar feels even to the ear.</summary>
+    /// <remarks>Asks <paramref name="control"/> each time, so it follows a switch between Sonar and AudioMixer's engine.</remarks>
+    public static ChannelStripViewModel ForChannel(Func<IChannelControl?> control, Channel channel, string name) => new(channel, name,
+        () => control()?.GetVolume(channel), v => control()?.SetVolume(channel, v),
+        () => control()?.GetMute(channel) ?? false, m => control()?.SetMute(channel, m), squareLaw: true);
 
     /// <summary>The virtual mic that apps record from: Windows' own volume and mute of that device.</summary>
     public static ChannelStripViewModel ForMic(ChannelMonitor monitor) => new(Channel.Mic, "Mic",

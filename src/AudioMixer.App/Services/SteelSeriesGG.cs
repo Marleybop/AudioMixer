@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AudioMixer.Core.Diagnostics;
 using Microsoft.Win32;
 
 namespace AudioMixer.App.Services;
@@ -14,19 +15,30 @@ public static class SteelSeriesGG
     const string DisabledRunValue = "SteelSeriesGG (disabled by AudioMixer)";
 
     /// <summary>True while Sonar's app is running (it would fight us over routing and the mic).</summary>
-    public static bool IsSonarRunning => Process.GetProcessesByName("SteelSeriesSonar").Length > 0;
+    public static bool IsSonarRunning => AnyProcess(p => p.ProcessName == "SteelSeriesSonar");
 
-    public static bool IsAnyRunning => Process.GetProcesses().Any(p => p.ProcessName.StartsWith("SteelSeries", StringComparison.OrdinalIgnoreCase));
+    public static bool IsAnyRunning => AnyProcess(p => p.ProcessName.StartsWith("SteelSeries", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Stops GG (watchdog first) so nothing restarts Sonar behind our back.</summary>
     public static void Stop()
     {
         foreach (var name in new[] { "SteelSeriesGGEZ", "SteelSeriesGG", "SteelSeriesSonar", "SteelSeriesEngine", "SteelSeriesPrism" })
             foreach (var process in Process.GetProcessesByName(name))
-            {
-                try { process.Kill(); process.WaitForExit(3000); }
-                catch (Exception) { }
-            }
+                using (process)
+                {
+                    try { process.Kill(); process.WaitForExit(3000); }
+                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                        Log.Warn($"Couldn't stop {name}", e); // already gone, or not ours to stop
+                    }
+                }
+    }
+
+    static bool AnyProcess(Func<Process, bool> match)
+    {
+        var processes = Process.GetProcesses();
+        try { return processes.Any(match); }
+        finally { foreach (var p in processes) p.Dispose(); }
     }
 
     public static bool IsAutostartEnabled

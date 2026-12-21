@@ -30,3 +30,16 @@ notes/HANDOFF.md
 
 # Release builds (tools/publish.ps1)
 dist/
+
+# Private research and plans
+notes/STANDALONE-RESEARCH.md
+
+# Native build: checked-out dependencies and outputs (tools/build-native.ps1)
+native/denoise/.deps/
+native/denoise/target/
+native/bin/
+!native/denoise/Cargo.lock
+
+# Driver build output (built on the driver lab VM)
+driver/**/x64/
+driver/**/ARM64/

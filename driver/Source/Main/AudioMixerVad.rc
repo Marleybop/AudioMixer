@@ -1,0 +1,45 @@
+/*++
+
+Copyright (c) AudioMixer contributors. Licensed under the MS-PL (see driver/LICENSE).
+Based on Microsoft's SimpleAudioSample.
+
+Module Name:
+
+    AudioMixerVad.rc
+
+Abstract:
+
+    Version information for AudioMixer's virtual audio driver.
+
+--*/
+
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DRV
+ FILESUBTYPE VFT2_DRV_SOUND
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "AudioMixer"
+            VALUE "FileDescription",  "AudioMixer virtual audio driver"
+            VALUE "FileVersion",      "0.1.0.0"
+            VALUE "InternalName",     "AudioMixerVad.sys"
+            VALUE "LegalCopyright",   "Copyright (C) Microsoft Corporation and AudioMixer contributors. MS-PL."
+            VALUE "OriginalFilename", "AudioMixerVad.sys"
+            VALUE "ProductName",      "AudioMixer"
+            VALUE "ProductVersion",   "0.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

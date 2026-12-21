@@ -3,6 +3,52 @@
 What changed in each release of AudioMixer. Versions follow [semantic versioning](https://semver.org/); while it's 0.x, a minor
 version can change how things work.
 
+## [Unreleased]
+
+### Added
+- **Clock** for the base station screen: the time and date, 12- or 24-hour (or as Windows is set), with seconds if you want them. It
+  also takes a turn in "Take turns".
+- **A log** in `%LOCALAPPDATA%\AudioMixer\logs`, so problems (the base station dropping out, the weather or the screen failing) leave a
+  trace instead of vanishing. A message that repeats is written once a minute.
+- **AudioMixer's own audio engine** (preview, off by default; Settings → Audio engine). It plays Game, Chat, Media, Aux and the
+  mic itself instead of Sonar's APO, in about 45 ms where Sonar takes 85–125 ms. It includes:
+  - the EQ and the bass, voice and treble boosts (measured against Sonar's to match);
+  - smart volume;
+  - spatial audio with Steam Audio;
+  - for the mic and Chat: AI noise cancelling (DeepFilterNet 3), noise gate, compressor and Windows' echo cancelling.
+
+  Windows' volume and mute on each channel still work. When AudioMixer closes, crashes or switches back, every channel and
+  the mic's processing go back to Sonar.
+- `tools/build-native.ps1` builds the noise cancelling from source and fetches Steam Audio (both optional). Releases ship
+  them next to `AudioMixer.exe`.
+- CLI commands to check the engine: `engine`, `latency`, `eq-compare`, `mic-check`, `volume-check`, `denoise`, `meter`.
+- **AudioMixer's own virtual audio driver** (in development, `driver/`, MS-PL): Game, Chat, Media and Aux playback devices in
+  7.1, plus a Mic Feed playback device joined inside the driver to a Microphone recording device. Not signed yet, so it
+  only installs with test signing on; it's the step to running with no SteelSeries software at all.
+- `cable-check` CLI command: plays a tone into one device and checks it comes out of another (or its loopback) on the right
+  channel, at the right level, with no gaps, and how late.
+
+### Fixed
+- Nothing was routed through AudioMixer after GG was quit from its tray icon: GG turns all of Sonar's devices off in Windows when
+  it quits that way, and AudioMixer only used devices that were already on. It now turns Game, Chat, Mic (and Media and Aux while
+  they're in the mixer) back on by itself.
+- Setting up the CPU temperature reader again (e.g. after updating AudioMixer) could crash and leave the reader broken, because
+  AudioMixer restarted the old reader while its files were being replaced. Setup now pauses the reader's task first, and reports a
+  failure instead of crashing.
+- **Security:** the CPU temperature setup, which runs as administrator, wrote its scheduled-task file to your Temp folder before
+  registering it, so another program running as you could have swapped the file and had its own command run as administrator. The
+  file now goes in the admin-only install folder.
+- The window could stall on base station changes and EQ drags: every write to the base station waited out the device's gap
+  between commands on the calling thread. Writes now go through one background queue, in order. A hung call into Sonar's audio
+  engine now gives up after 2 seconds instead of freezing the window.
+- A base station reply could be missed when two reads of the same thing overlapped, so a read timed out with the answer already
+  there.
+- **No sound after a device got a new id:** Windows sometimes gives a device a new id (a driver reinstall or a replacement
+  unit). AudioMixer then found none of your preferred outputs and routed nothing. A remembered device whose id is gone is now
+  found by its name, as long as only one device has that name.
+- Saving settings rebuilt them from what the window shows, so any setting the window doesn't show was reset. It now changes only
+  what the window edits.
+
 ## [0.1.0] - 2026-10-19
 
 The first release: everything I use day to day in place of the GG and Sonar apps, on my Arctis Nova Pro Wireless.

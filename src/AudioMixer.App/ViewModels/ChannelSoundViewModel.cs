@@ -47,6 +47,36 @@ public sealed partial class ChannelSoundViewModel : ObservableObject
     public bool IsPlayback => !IsVoice;
     public bool IsMic => Channel == Channel.Mic;
 
+    // ---- What the active engine can do ----
+
+    bool _onOwnEngine;
+    bool _engineCanCancelNoise;
+    bool _engineCanSpatialize;
+
+    /// <summary>Tells the page which engine plays the channels, so effects it can't do yet are shown as such.</summary>
+    public void SetEngine(bool ownEngine, bool canCancelNoise, bool canSpatialize)
+    {
+        _onOwnEngine = ownEngine;
+        _engineCanCancelNoise = canCancelNoise;
+        _engineCanSpatialize = canSpatialize;
+        OnPropertyChanged(nameof(SpatialAvailable));
+        OnPropertyChanged(nameof(SpatialExtrasAvailable));
+        OnPropertyChanged(nameof(ImpactReductionAvailable));
+        OnPropertyChanged(nameof(NoiseCancelAvailable));
+    }
+
+    /// <summary>AudioMixer's engine needs Steam Audio for spatial audio (tools/build-native.ps1).</summary>
+    public bool SpatialAvailable => !_onOwnEngine || _engineCanSpatialize;
+
+    /// <summary>Speaker distance and speakers mode aren't in AudioMixer's spatial audio yet (headphones, positions and tuning are).</summary>
+    public bool SpatialExtrasAvailable => !_onOwnEngine;
+
+    /// <summary>Impact (keystroke) reduction isn't in AudioMixer's engine yet.</summary>
+    public bool ImpactReductionAvailable => !_onOwnEngine;
+
+    /// <summary>AudioMixer's engine needs its noise-cancelling library (tools/build-native.ps1).</summary>
+    public bool NoiseCancelAvailable => !_onOwnEngine || _engineCanCancelNoise;
+
     public ObservableCollection<EqBandEditViewModel> Bands { get; } = [];
 
     /// <summary>A short confirmation for the user (shown as a toast).</summary>
@@ -233,13 +263,7 @@ public sealed partial class ChannelSoundViewModel : ObservableObject
         }
     }
 
-    // Sonar's boosts are fixed filters inside the APO: bass 80 Hz, voice 2 kHz, treble 8 kHz.
-    public IReadOnlyList<EqFilter> BoostFilters => IsVoice || !_s.ParametricEQ.Enabled ? [] :
-    [
-        new EqFilter(_s.BassBoostState.Enabled, 80, FilterType.Peaking, _s.BassBoostState.Value, 2.0f),
-        new EqFilter(_s.VoiceClarityState.Enabled, 2000, FilterType.Peaking, _s.VoiceClarityState.Value, 2.87f),
-        new EqFilter(_s.TrebleBoostState.Enabled, 8000, FilterType.Peaking, _s.TrebleBoostState.Value, 2.0f),
-    ];
+    public IReadOnlyList<EqFilter> BoostFilters => IsVoice ? [] : _s.BoostFilters();
 
     public double BassBoost { get => _s.BassBoostState.Value; set => Set(_s.BassBoostState.Value, (float)Math.Round(value, 1), v => _s.BassBoostState.Value = v); }
     public double VoiceBoost { get => _s.VoiceClarityState.Value; set => Set(_s.VoiceClarityState.Value, (float)Math.Round(value, 1), v => _s.VoiceClarityState.Value = v); }

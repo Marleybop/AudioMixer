@@ -3,6 +3,9 @@
 //   status  — base station / headset state and stored audio settings
 //   init    — write a starting config from the devices present (headset first, controllers blocked)
 //   run     — run the router until Ctrl+C, printing every decision and dial event
+//   denoise — run a WAV through the mic's noise cancelling (see DenoiseCommand)
+//   meter   — peak level of what a playback device plays (default the headset)
+//   engine  — run AudioMixer's own engine on some channels for a while (see EngineCommand)
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Headset;
@@ -167,6 +170,33 @@ switch (command)
                     Console.WriteLine($"  differs: {setting} apo={current} ours={value}");
             }
         }
+        break;
+    case "denoise":
+        DenoiseCommand.Run(args);
+        break;
+    case "mic-check":
+        await MicCheckCommand.Run(endpoints);
+        break;
+    case "latency":
+        await LatencyCommand.Run(endpoints, args);
+        break;
+    case "eq-compare":
+        await EqCompareCommand.Run(endpoints, args);
+        break;
+    case "sessions":
+        SessionsCommand.Run();
+        break;
+    case "cable-check":
+        await CableCheckCommand.Run(args);
+        break;
+    case "volume-check":
+        await VolumeCheckCommand.Run(endpoints);
+        break;
+    case "meter":
+        await MeterCommand.Run(args);
+        break;
+    case "engine":
+        await EngineCommand.Run(endpoints, args);
         break;
     case "apo":
         // apo <Game|Chat|Media|Aux|Mic> [name filter]: every APO setting of that channel, with type and range

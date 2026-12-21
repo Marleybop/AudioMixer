@@ -23,11 +23,18 @@ GG and Sonar use over a gigabyte of RAM between them and kept falling over on me
   - AudioMixer's widget (headset and spare battery, a big mic live/muted, volume);
   - **PC stats:** CPU and GPU load and temperature, RAM and VRAM;
   - **weather** for your town, now and today, with falling snow and rain, fog, lightning or stars to match;
-  - all three taking turns;
+  - a **clock** with the date (12- or 24-hour, seconds if you like);
+  - the clock, widget, stats and weather taking turns;
   - your own pictures and animated GIFs (drop them in `%APPDATA%\AudioMixer\Screens`).
 
   The screen can also turn itself off after a while with no keyboard, mouse or dial use, handy if the PC stays on overnight.
 - **Headset settings:** base station EQ, sidetone, mic volume, line out and stream mix, screen and mute light brightness, Bluetooth, sleep timer, battery, firmware and status, all talking straight to the base station.
+- **AudioMixer's own audio engine** (preview, off by default; Settings → Audio engine): plays Game, Chat, Media, Aux and the mic
+  itself instead of Sonar's APO. It takes about 45 ms from a channel to the headset, where Sonar takes about 85 ms on Game and
+  125 ms on Chat. It has its own EQ (matched to Sonar's, boosts included), smart volume and spatial audio (Steam Audio). The mic
+  and Chat get AI noise cancelling (DeepFilterNet 3), a noise gate, a compressor and Windows' echo cancelling. Not yet: impact
+  (keystroke) reduction, and spatial audio's speakers mode and distance. If AudioMixer closes or crashes, the channels go back
+  to Sonar. It's the first step towards running with no SteelSeries software at all.
 - Runs from the tray, no admin rights needed.
 
 ## Requirements
@@ -51,11 +58,33 @@ That copies AudioMixer to `C:\Program Files\AudioMixer\Sensors` and adds a sched
 dotnet build src/AudioMixer.slnx -c Release
 ```
 
-- `src/AudioMixer.Core`: headset protocol, Sonar engine control, routing, mic bridge, config.
+Noise cancelling and spatial audio need native files, which the build leaves out until you make them. Without them the app
+runs and shows those effects as unavailable.
+
+```
+pwsh tools/build-native.ps1
+```
+
+That needs [Rust](https://rustup.rs/) and the Visual Studio C++ build tools. It builds `native/denoise`, my small wrapper around
+[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) checked out at a pinned release. It also fetches Valve's
+[Steam Audio](https://github.com/ValveSoftware/steam-audio) release and checks it against a pinned SHA-256 and Valve's
+signature. Everything goes to `native/bin` (about 80 MB), and builds copy it next to the app.
+
+- `src/AudioMixer.Core`: headset protocol, Sonar engine control, AudioMixer's own engine (`Engine/`), routing, mic bridge, config.
 - `src/AudioMixer.App`: WPF tray app (`AudioMixer.exe`).
-- `src/AudioMixer.Cli`: test host (`list`, `status`, `run`, `watch`, `apo`, `sound`, `presets`, `stats`, `weather <town>`, `cpu-temp`, `driver-status`, `driver-restore`, …).
+- `src/AudioMixer.Tests`: unit tests (`dotnet test --project src/AudioMixer.Tests`). The noise cancelling and spatial audio tests
+  skip when the native files aren't built.
+- `src/AudioMixer.Cli`: test host (`list`, `status`, `run`, `watch`, `apo`, `sound`, `presets`, `stats`, `weather <town>`, `cpu-temp`,
+  `driver-status`, `driver-restore`, and for the engine `engine`, `latency`, `eq-compare`, `mic-check`, `volume-check`, `denoise`,
+  `meter`, …).
 - `notes/FINDINGS.md`: my notes on the base station protocol and the Sonar engine, with how sure I am of each.
+- `driver/`: AudioMixer's own virtual audio driver, in development (MS-PL, see `driver/README.md`).
 - `tools/make_icon.py`: draws the app icon (needs Pillow).
+
+## Logs
+
+AudioMixer writes a log to `%LOCALAPPDATA%\AudioMixer\logs\audiomixer.log` (one older copy is kept as `audiomixer.1.log`). The
+administrator-run CPU temperature reader writes no log.
 
 ## Safety
 

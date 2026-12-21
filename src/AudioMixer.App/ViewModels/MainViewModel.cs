@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using AudioMixer.App.Services;
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
+using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Routing;
 using AudioMixer.Core.Sonar;
@@ -64,12 +65,12 @@ public sealed partial class MainViewModel : ObservableObject
         // EQ edits only need writing to disk; the router doesn't care about them.
         _soundSave = Debounce(800, () => Try(() => _host.Config.Save()));
 
-        if (host.Sonar is { } sonar)
+        if (host.Sonar is not null)
         {
-            _allStrips.Add(ChannelStripViewModel.ForSonar(sonar, Channel.Game, "Game"));
-            _allStrips.Add(ChannelStripViewModel.ForSonar(sonar, Channel.Chat, "Chat"));
-            _allStrips.Add(ChannelStripViewModel.ForSonar(sonar, Channel.Media, "Media"));
-            _allStrips.Add(ChannelStripViewModel.ForSonar(sonar, Channel.Aux, "Aux"));
+            _allStrips.Add(ChannelStripViewModel.ForChannel(() => _host.Channels, Channel.Game, "Game"));
+            _allStrips.Add(ChannelStripViewModel.ForChannel(() => _host.Channels, Channel.Chat, "Chat"));
+            _allStrips.Add(ChannelStripViewModel.ForChannel(() => _host.Channels, Channel.Media, "Media"));
+            _allStrips.Add(ChannelStripViewModel.ForChannel(() => _host.Channels, Channel.Aux, "Aux"));
         }
         MicStrip = ChannelStripViewModel.ForMic(_monitor);
         MicStrip.PropertyChanged += (_, e) =>
@@ -120,11 +121,16 @@ public sealed partial class MainViewModel : ObservableObject
         {
             UpdateActivation();
             ApplyAllSounds();
-            if (host.Router is { } router)
-                router.StateChanged += (_, s) => _ui.BeginInvoke(() => UpdateRoute(s));
+            foreach (var sound in Sounds)
+                sound.SetEngine(_host.UsingOwnEngine, _host.Engine?.CanCancelNoise ?? false, _host.Engine?.CanSpatialize ?? false);
+            // Sonar and our engine keep their own volumes and ChatMix: show and apply the active one's.
+            foreach (var strip in _allStrips)
+                strip.Refresh();
+            if (_host.Channels is { } channels)
+                Try(() => channels.SetChatMixBalance(ChatMixEnabled ? (float)(ChatMix / 100) : 0));
+            WatchRouter(host.Router);
         });
-        if (host.Router is { } router)
-            router.StateChanged += (_, s) => _ui.BeginInvoke(() => UpdateRoute(s));
+        WatchRouter(host.Router);
 
         BaseStationConnected = host.Headset.IsConnected;
         if (BaseStationConnected)
@@ -162,9 +168,10 @@ public sealed partial class MainViewModel : ObservableObject
             var color = new SolidColorBrush(ChannelStripViewModel.ColorOf(strip.Channel));
             color.Freeze();
             var sound = new ChannelSoundViewModel(strip.Channel, strip.Name, color, config, _presets, sonarPresets,
-                (channel, settings) => Try(() => sonar.ApplySound(channel, settings)), () => Restart(_soundSave));
+                (channel, settings) => Try(() => _host.Channels?.ApplySound(channel, settings)), () => Restart(_soundSave));
             sound.Notice += (_, text) => Toast(text);
             strip.Sound = sound;
+            sound.SetEngine(_host.UsingOwnEngine, _host.Engine?.CanCancelNoise ?? false, _host.Engine?.CanSpatialize ?? false);
             Sounds.Add(sound);
         }
         SelectedSound = Sounds.FirstOrDefault();
@@ -175,10 +182,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Makes the engine match every channel's saved sound (when we take over from GG, or start in control).</summary>
     void ApplyAllSounds()
     {
-        if (!_host.IsActive || _host.Sonar is not { } sonar)
+        if (!_host.IsActive || _host.Channels is not { } channels)
             return;
         foreach (var sound in Sounds)
-            Try(() => sonar.ApplySound(sound.Channel, _host.Config.ForChannel(sound.Channel).Sound!, force: true));
+            Try(() => channels.ApplySound(sound.Channel, _host.Config.ForChannel(sound.Channel).Sound!, force: true));
     }
 
     [RelayCommand]
@@ -372,6 +379,17 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    Router? _watchedRouter;
+
+    /// <summary>Follows the router's state. Each router (one per take-over) is watched once, however often this is called.</summary>
+    void WatchRouter(Router? router)
+    {
+        if (router is null || ReferenceEquals(router, _watchedRouter))
+            return;
+        _watchedRouter = router;
+        router.StateChanged += (_, s) => _ui.BeginInvoke(() => UpdateRoute(s));
+    }
+
     void UpdateRoute(RouteState? s)
     {
         if (s is null)
@@ -484,8 +502,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             var a = await _host.Headset.GetAudioSettingsAsync();
             SetChatMixFromDial(a.ChatMixGame, a.ChatMixChat);
-            if (_host.Sonar is { } sonar && ChatMixEnabled)
-                sonar.SetChatMixBalance((float)(ChatMix / 100));
+            if (_host.Channels is { } channels && ChatMixEnabled)
+                channels.SetChatMixBalance((float)(ChatMix / 100));
         }
         catch (Exception) { }
     }
@@ -901,6 +919,23 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty] bool _startWithWindows;
     [ObservableProperty] bool _manageWindowsDefaults;
+
+    /// <summary>AudioMixer's own engine plays the channels instead of Sonar's APO.</summary>
+    [ObservableProperty] bool _useOwnEngine;
+
+    partial void OnUseOwnEngineChanged(bool value)
+    {
+        try
+        {
+            _host.SetEngine(value ? EngineKind.AudioMixer : EngineKind.Sonar);
+            Toast(value ? "AudioMixer's engine is playing the channels" : "Sonar is playing the channels");
+        }
+        catch (Exception e)
+        {
+            Log.Error("Couldn't switch the audio engine", e);
+            Toast($"Couldn't switch: {e.Message}", error: true);
+        }
+    }
     public bool GgAutostartEnabled => SteelSeriesGG.IsAutostartEnabled;
 
     partial void OnStartWithWindowsChanged(bool value) => Try(() => Autostart.Set(value));
@@ -920,6 +955,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _chatMixEnabled = c.ChatMixEnabled;
         _manageWindowsDefaults = c.ManageWindowsDefaults;
+        _useOwnEngine = c.Engine == EngineKind.AudioMixer;
         _lowBatteryWarning = c.Headset.LowBatteryWarningPercent;
         _startWithWindows = Autostart.IsEnabled;
 
@@ -939,34 +975,35 @@ public sealed partial class MainViewModel : ObservableObject
 
     void SaveConfig()
     {
+        // Start from a copy of what's saved and overwrite only what this window edits, so a setting it doesn't show
+        // (or one added later) is kept rather than reset to its default.
         var old = _host.Config;
-        var config = new AppConfig
-        {
-            OutputPriority = OutputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList(),
-            InputPriority = InputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList(),
-            Blocked = OutputDevices.Concat(InputDevices).Where(d => d.Blocked).Select(d => new DeviceRef(d.Id, d.Name))
-                .Concat(old.Blocked.Where(b => OutputDevices.Concat(InputDevices).All(d => d.Id != b.Id)))
-                .ToList(),
-            ManageWindowsDefaults = ManageWindowsDefaults,
-            DefaultPlaybackChannel = old.DefaultPlaybackChannel,
-            ChatMixEnabled = ChatMixEnabled,
-            MixerChannels = ChannelToggles.Where(t => t.IsShown).Select(t => t.Channel).ToList(),
-            Headset = new HeadsetConfig
-            {
-                LowBatteryWarningPercent = LowBatteryWarning,
-                Screen = ScreenMode.ToString(),
-                ScreenImage = SelectedScreenImage,
-                ScreenSleepMinutes = ScreenSleepMinutes,
-                WeatherPlace = WeatherPlace,
-                WeatherFahrenheit = WeatherFahrenheit,
-                WeatherAnimated = WeatherAnimated,
-                CpuTemperature = CpuTemperature,
-            },
-            Channels = old.Channels,
-        };
+        var config = old.Clone();
+        var devices = OutputDevices.Concat(InputDevices).ToList();
+        config.OutputPriority = OutputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList();
+        config.InputPriority = InputDevices.Where(d => d.Enabled && !d.Blocked).Select(d => new DeviceRef(d.Id, d.Name)).ToList();
+        config.Blocked = devices.Where(d => d.Blocked).Select(d => new DeviceRef(d.Id, d.Name))
+            .Concat(old.Blocked.Where(b => devices.All(d => d.Id != b.Id))) // blocked devices that aren't plugged in now
+            .ToList();
+        config.ManageWindowsDefaults = ManageWindowsDefaults;
+        config.ChatMixEnabled = ChatMixEnabled;
+        config.MixerChannels = ChannelToggles.Where(t => t.IsShown).Select(t => t.Channel).ToList();
+        var headset = config.Headset;
+        headset.LowBatteryWarningPercent = LowBatteryWarning;
+        headset.Screen = ScreenMode.ToString();
+        headset.ScreenImage = SelectedScreenImage;
+        headset.ScreenSleepMinutes = ScreenSleepMinutes;
+        headset.WeatherPlace = WeatherPlace;
+        headset.WeatherFahrenheit = WeatherFahrenheit;
+        headset.WeatherAnimated = WeatherAnimated;
+        headset.CpuTemperature = CpuTemperature;
+        headset.ClockFormat = ClockFormat;
+        headset.ClockSeconds = ClockSeconds;
+        // The channel settings are edited in place by the channel pages: keep the same objects, not copies.
+        config.Channels = old.Channels;
         _host.SaveConfig(config);
-        if (_host.Sonar is { } sonar && IsActive)
-            Try(() => sonar.SetChatMixBalance(config.ChatMixEnabled ? (float)(ChatMix / 100) : 0));
+        if (_host.Channels is { } channels && IsActive)
+            Try(() => channels.SetChatMixBalance(config.ChatMixEnabled ? (float)(ChatMix / 100) : 0));
     }
 }
 

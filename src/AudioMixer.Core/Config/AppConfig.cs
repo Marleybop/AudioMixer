@@ -5,6 +5,16 @@ using AudioMixer.Core.Weather;
 
 namespace AudioMixer.Core.Config;
 
+/// <summary>Which engine processes and routes the playback channels.</summary>
+public enum EngineKind
+{
+    /// <summary>Sonar's APO, inside Windows audio (needs SteelSeries' driver).</summary>
+    Sonar,
+
+    /// <summary>AudioMixer's own engine: captures each channel and plays it on its device.</summary>
+    AudioMixer,
+}
+
 /// <summary>A device remembered by id, with its name so the UI can show it while it is unplugged.</summary>
 public sealed record DeviceRef(string Id, string Name);
 
@@ -24,6 +34,9 @@ public sealed class AppConfig
 
     /// <summary>Which virtual channel Windows' default playback device should be.</summary>
     public Channel DefaultPlaybackChannel { get; set; } = Channel.Game;
+
+    /// <summary>What processes and routes the playback channels: Sonar's APO, or AudioMixer's own engine.</summary>
+    public EngineKind Engine { get; set; } = EngineKind.Sonar;
 
     /// <summary>Use the base station dial to balance Chat against Game.</summary>
     public bool ChatMixEnabled { get; set; } = true;
@@ -55,6 +68,9 @@ public sealed class AppConfig
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AudioMixer", "config.json");
 
+    /// <summary>A deep copy, so a change can be built up and handed over in one go without losing settings it doesn't touch.</summary>
+    public AppConfig Clone() => JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this, Json), Json)!;
+
     public static AppConfig Load(string? path = null)
     {
         path ??= DefaultPath;
@@ -83,6 +99,12 @@ public sealed class AppConfig
 
 public sealed class ChannelConfig
 {
+    /// <summary>Channel volume (0…1 linear) when AudioMixer's engine runs it. Null until first set (taken over from Sonar).</summary>
+    public float? Volume { get; set; }
+
+    /// <summary>Channel mute when AudioMixer's engine runs it.</summary>
+    public bool Muted { get; set; }
+
     /// <summary>A device this channel always uses (render id; capture id for the mic). Null = follow the priority list.</summary>
     public DeviceRef? Device { get; set; }
 
@@ -101,7 +123,7 @@ public sealed class HeadsetConfig
     /// <summary>Notify when the headset battery drops to or below this percent (0 = off).</summary>
     public int LowBatteryWarningPercent { get; set; } = 25;
 
-    /// <summary>What the base station's screen shows: BaseStation (its own), Off, Widget, Stats, Weather, Cycle or Custom.</summary>
+    /// <summary>What the base station's screen shows: BaseStation (its own), Off, Widget, Stats, Weather, Clock, Cycle or Custom.</summary>
     public string Screen { get; set; } = "BaseStation";
 
     /// <summary>The picture or GIF (file name in the Screens folder) shown when <see cref="Screen"/> is Custom.</summary>
@@ -120,4 +142,10 @@ public sealed class HeadsetConfig
 
     /// <summary>Show the CPU temperature on the stats page (needs PawnIO and the elevated reader's task).</summary>
     public bool CpuTemperature { get; set; }
+
+    /// <summary>The clock page: "Windows" (as Windows is set), "12" or "24" hour.</summary>
+    public string ClockFormat { get; set; } = "Windows";
+
+    /// <summary>Show the seconds on the clock page.</summary>
+    public bool ClockSeconds { get; set; }
 }

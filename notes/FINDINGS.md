@@ -172,3 +172,25 @@ Live (2026-10-18 15:10): ux_settings `06 80 01 01 01 01 00 01` → sonar_present
 - Open-Meteo: geocoding `geocoding-api.open-meteo.com/v1/search` (name, admin1, country, lat/long) and forecast `api.open-meteo.com/v1/forecast`
   with `current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m` and daily max/min/precipitation chance. No key.
   Free tier: non-commercial use, under 10,000 calls a day, CC BY 4.0 credit. CONFIRMED (live + their terms page).
+
+## AudioMixer's own engine: measurements (2026-12-09, Windows 11 26300, my PC)
+- **Loopback of a Sonar channel carries the apps' audio before Sonar's APO**, at full level, also with Sonar's
+  redirection off; with redirection off Sonar stops sending the channel to the headset. Sonar's EQ and gain don't
+  show in the loopback. CONFIRMED (Media, tone at −35 dBFS, every APO setting restored byte for byte).
+- **Sonar's virtual mic passes audio through unchanged** with Sonar's mic processing off (`kSet_CaptureState` false on
+  ChatCapture): −33.0 dB in at the render side, −33.0 dB out at the capture side. 48 kHz, 2 ch. CONFIRMED (`mic-check`).
+- **Windows' echo cancelling** is available for the headset mic opened in communications mode
+  (`IAcousticEchoCancellationControl`), and opening it doesn't duck other sounds (+0.3 dB). CONFIRMED (`mic-check`).
+- **Latency, channel loopback → headset loopback** (5 ms 2 kHz clicks, matched filter, QPC timestamps; `latency`):
+  - Sonar: Game about 76–85 ms, Chat about 116–135 ms.
+  - AudioMixer's engine: Media (96 kHz 7.1) median 44.8 ms. The parts: 10 ms loopback packets (low-latency loopback is
+    refused, AUDCLNT_E_INVALID_STREAM_FLAG), the 15 ms safety buffer, and the headset's 10 ms shared-mode buffer plus
+    its engine period. Exclusive mode on the headset (48 kHz stereo 16/24-bit only, periods down to 3 ms) would save
+    an estimated 6–15 ms. CONFIRMED.
+  - Sonar's devices and the headset run on the same clock here: the engine's drift control sat at ratio 1.00000.
+- **Sonar's bass, voice and treble boosts are wide peaking filters** at 80 Hz, 2 kHz and 8 kHz. Fitted to Sonar's
+  measured response at +6 dB (`eq-compare bass|voice|treble`): Q ≈ 0.71, 0.5 and 0.6, each within 0.2 dB RMS. LIKELY
+  (fit, not read from the APO's code).
+- **Sonar's parametric bands** match the Audio EQ Cookbook within measurement noise for peaking (±0.1 dB at 1 kHz) and
+  high shelf. The low shelf differed by up to 3 dB near its corner, but my game audio was loud at those frequencies, so
+  that's unresolved. GUESS: needs a quiet re-measure.

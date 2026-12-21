@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore src/AudioMixer.slnx
+
+      - name: Build
+        run: dotnet build src/AudioMixer.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test --project src/AudioMixer.Tests -c Release --no-build
+
+      - name: Check packages for known vulnerabilities
+        shell: pwsh
+        run: |
+          $report = dotnet list src/AudioMixer.slnx package --vulnerable --include-transitive 2>&1 | Out-String
+          Write-Output $report
+          if ($report -match '(?m)^\s*>\s') { throw 'A package has a known vulnerability.' }
+
+  codeql:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: csharp
+          build-mode: manual
+
+      - name: Build
+        run: dotnet build src/AudioMixer.slnx -c Release
+
+      - uses: github/codeql-action/analyze@v3
