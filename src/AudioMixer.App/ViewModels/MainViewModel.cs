@@ -478,13 +478,128 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    bool _readingApps;
+
+    /// <summary>
+    /// Fills each strip with the apps playing on it. The list is read on a worker thread (it walks every device's
+    /// sessions), then applied here, keeping existing chips so nothing flickers.
+    /// </summary>
     void UpdateApps()
     {
+        if (_host.Apps is not { } routing)
+        {
+            foreach (var strip in Channels)
+            {
+                var apps = _monitor.GetApps(strip.Channel);
+                strip.Apps = strip.IsMic ? "Apps record this as “Sonar - Microphone”" : apps.Count == 0 ? "No apps playing" : string.Join(", ", apps);
+            }
+            return;
+        }
+        if (_readingApps)
+            return;
+        _readingApps = true;
+        Task.Run(() =>
+        {
+            try
+            {
+                var list = routing.List();
+                // Channels an app can be sent to: those whose device is on in Windows.
+                var open = _host.Endpoints.GetAll()
+                    .Where(e => e.SonarChannel is { } c && c != Channel.Mic && e.Flow == EndpointFlow.Output && e.State == EndpointState.Active)
+                    .Select(e => e.SonarChannel!.Value).ToHashSet();
+                return (Apps: list.Select(a => (App: a, Icon: AppIcons.For(a.ExePath))).ToList(), Open: open);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Couldn't list the apps playing", e);
+                return default;
+            }
+        }).ContinueWith(t =>
+        {
+            _readingApps = false;
+            if (t.Result.Apps is { } apps)
+                ShowApps(apps, t.Result.Open);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    HashSet<Channel> _openChannels = [];
+
+    /// <summary>True if apps can be sent to this channel now (its device is on in Windows).</summary>
+    public bool CanRouteTo(Channel channel) => _openChannels.Contains(channel);
+
+    void ShowApps(List<(AppAudio App, ImageSource? Icon)> apps, HashSet<Channel> open)
+    {
+        _openChannels = open;
+        var channels = Channels.Where(s => !s.IsMic && open.Contains(s.Channel)).Select(s => s.Channel).ToList();
         foreach (var strip in Channels)
         {
-            var apps = _monitor.GetApps(strip.Channel);
-            strip.Apps = strip.IsMic ? "Apps record this as “Sonar - Microphone”" : apps.Count == 0 ? "No apps playing" : string.Join(", ", apps);
+            if (strip.IsMic)
+            {
+                strip.Apps = "Apps record this as “Sonar - Microphone”";
+                continue;
+            }
+            var here = apps.Where(a => a.App.Channel == strip.Channel).ToList();
+            for (var i = strip.AppChips.Count - 1; i >= 0; i--)
+                if (!here.Any(a => a.App.Key == strip.AppChips[i].Key))
+                    strip.AppChips.RemoveAt(i);
+            foreach (var (app, icon) in here)
+            {
+                var chip = strip.AppChips.FirstOrDefault(c => c.Key == app.Key);
+                if (chip is null)
+                {
+                    chip = new AppChipViewModel(app, icon);
+                    strip.AppChips.Add(chip);
+                }
+                chip.Update(app);
+                // Rebuilding the list would knock the focus out of a menu that's open, so only when something changed.
+                var choices = Choices(chip, channels);
+                if (!choices.Select(c => (c.Label, c.IsCurrent)).SequenceEqual(chip.Choices.Select(c => (c.Label, c.IsCurrent))))
+                    chip.Choices = choices;
+            }
+            strip.Apps = strip.AppChips.Count == 0 ? "No apps playing" : "";
         }
+    }
+
+    IReadOnlyList<RouteChoice> Choices(AppChipViewModel chip, List<Channel> channels)
+    {
+        var choices = new List<RouteChoice> { new(chip.Name, null, false, null) };
+        choices.AddRange(channels.Select(c => new RouteChoice(c.ToString(), c, chip.App.Pinned && chip.App.Channel == c, to => RouteApp(chip, to))));
+        choices.Add(new RouteChoice($"Follow the default ({_host.Config.DefaultPlaybackChannel})", null, !chip.App.Pinned, to => RouteApp(chip, to)));
+        return choices;
+    }
+
+    Task _routes = Task.CompletedTask;
+
+    /// <summary>Waits (briefly) for routes still being made, before the app shuts down.</summary>
+    public void FinishRoutes() => _routes.Wait(TimeSpan.FromSeconds(3));
+
+    /// <summary>Sends an app to a channel (null = back to the default), then says how it went.</summary>
+    public void RouteApp(AppChipViewModel chip, Channel? channel)
+    {
+        if (_host.Apps is not { } routing)
+            return;
+        var app = chip.App;
+        var where = channel?.ToString() ?? "the default";
+        // One at a time, in the order chosen: two quick picks for the same app must end on the second.
+        var route = _routes.ContinueWith(_ => routing.Route(app, channel), TaskScheduler.Default);
+        _routes = route;
+        route.ContinueWith(t =>
+        {
+            if (t.Exception is { } error)
+            {
+                Log.Warn($"Couldn't move {app.Name}", error);
+                Toast($"Couldn't move {app.Name}", error: true);
+                return;
+            }
+            Toast(t.Result switch
+            {
+                AppRouteOutcome.Moved => $"{app.Name} → {where}",
+                AppRouteOutcome.KeptPlayingWhereItWas => $"{app.Name} will play on {where} from its next start (it didn't switch now)",
+                AppRouteOutcome.ChannelUnavailable => $"{where} isn't on: add it to the mixer first",
+                _ => $"Windows didn't take that for {app.Name}. Try again.",
+            }, error: t.Result is not (AppRouteOutcome.Moved or AppRouteOutcome.KeptPlayingWhereItWas));
+            UpdateApps();
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     /// <summary>ChatMix position, −100 (all game) … +100 (all chat).</summary>

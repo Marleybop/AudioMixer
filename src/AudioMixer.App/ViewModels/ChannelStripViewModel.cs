@@ -36,7 +36,14 @@ public sealed partial class ChannelStripViewModel : ObservableObject
     [ObservableProperty] bool _muted;
     /// <summary>Live peak 0–100.</summary>
     [ObservableProperty] double _peak;
+    /// <summary>A line under the name when there are no app chips to show (the mic, or nothing playing).</summary>
     [ObservableProperty] string _apps = "";
+
+    /// <summary>The apps playing on this channel.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<AppChipViewModel> AppChips { get; } = [];
+
+    /// <summary>True while an app is dragged over this strip (and could be dropped here).</summary>
+    [ObservableProperty] bool _isDropTarget;
 
     /// <summary>The channel's EQ and effects (null when the Sonar engine isn't available).</summary>
     public ChannelSoundViewModel? Sound { get; set; }

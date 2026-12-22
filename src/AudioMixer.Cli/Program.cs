@@ -6,6 +6,7 @@
 //   denoise — run a WAV through the mic's noise cancelling (see DenoiseCommand)
 //   meter   — peak level of what a playback device plays (default the headset)
 //   engine  — run AudioMixer's own engine on some channels for a while (see EngineCommand)
+//   apps    — every app with sound open and the channel it plays on; route <app> <channel|default> sends one (see AppsCommand)
 //   routing — where Sonar's APO sends each channel right now
 //   crashtest — kill and freeze the engine process, and kill its host: Sonar must get the channels back (see CrashTestCommand)
 using AudioMixer.Core.Audio;
@@ -178,6 +179,12 @@ switch (command)
         break;
     case "mic-check":
         await MicCheckCommand.Run(endpoints);
+        break;
+    case "apps":
+        Environment.ExitCode = AppsCommand.List(endpoints);
+        break;
+    case "route":
+        Environment.ExitCode = AppsCommand.Route(endpoints, args);
         break;
     case "routing":
         // routing: where Sonar's APO is sending each channel right now (empty = nowhere, e.g. while our engine plays it)
