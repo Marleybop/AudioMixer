@@ -2,6 +2,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AudioMixer.Core\AudioMixer.Core.csproj" />
+    <!-- The engine process, copied next to the CLI for the engine and crash tests. -->
+    <ProjectReference Include="..\AudioMixer.Engine\AudioMixer.Engine.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -11,7 +11,7 @@ version can change how things work.
 - **A log** in `%LOCALAPPDATA%\AudioMixer\logs`, so problems (the base station dropping out, the weather or the screen failing) leave a
   trace instead of vanishing. A message that repeats is written once a minute.
 - **AudioMixer's own audio engine** (preview, off by default; Settings → Audio engine). It plays Game, Chat, Media, Aux and the
-  mic itself instead of Sonar's APO, in about 45 ms where Sonar takes 85–125 ms. It includes:
+  mic itself instead of Sonar's APO, in about 49 ms (Sonar takes about 41 ms on Game and 90 ms on Chat). It includes:
   - the EQ and the bass, voice and treble boosts (measured against Sonar's to match);
   - smart volume;
   - spatial audio with Steam Audio;
@@ -27,6 +27,18 @@ version can change how things work.
   only installs with test signing on; it's the step to running with no SteelSeries software at all.
 - `cable-check` CLI command: plays a tone into one device and checks it comes out of another (or its loopback) on the right
   channel, at the right level, with no gaps, and how late.
+
+### Changed
+- **AudioMixer's own engine runs as its own process** (`AudioMixer.Engine.exe`, next to `AudioMixer.exe`), so nothing else in
+  the app can stall or crash the sound.
+  - If the engine crashes or stops responding for half a second, Sonar takes the channels back straight away (within 82 ms
+    of a crash in 200 tries) and a new engine starts. It gets the channels back after 5 s without trouble. After 3 failures
+    in 10 minutes, Sonar keeps them and AudioMixer says so.
+  - If AudioMixer itself crashes, the engine gives the channels back to Sonar and stops. After a crash or a reboot, the next
+    start does the same before anything else, so sound is never left going nowhere.
+  - Taking the channels from Sonar no longer leaves a moment of silence: the engine starts before Sonar lets go.
+- `crashtest` CLI command: kills and freezes the engine and kills its host, timing how fast Sonar gets the channels back.
+  `routing` shows where Sonar is sending each channel.
 
 ### Fixed
 - **Crackling in AudioMixer's own engine.** It came in bursts of 10 ms dropouts about every 2.5 s, after minutes of clean sound.

@@ -9,7 +9,7 @@ namespace AudioMixer.Core.Engine;
 /// </summary>
 public sealed class EngineChannelControl : IChannelControl
 {
-    readonly AudioEngine _engine;
+    readonly IAudioEngine _engine;
     readonly SonarEngine _sonar;
     readonly Func<AppConfig> _config;
     readonly Action _changed;
@@ -19,7 +19,7 @@ public sealed class EngineChannelControl : IChannelControl
 
     /// <param name="config">The current config (it's replaced when settings are saved).</param>
     /// <param name="changed">Called after a volume or mute change, so the config gets saved.</param>
-    public EngineChannelControl(AudioEngine engine, SonarEngine sonar, Func<AppConfig> config, Action changed)
+    public EngineChannelControl(IAudioEngine engine, SonarEngine sonar, Func<AppConfig> config, Action changed)
     {
         _engine = engine;
         _sonar = sonar;
