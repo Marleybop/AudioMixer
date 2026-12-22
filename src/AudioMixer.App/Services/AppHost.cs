@@ -32,6 +32,10 @@ public sealed class AppHost : IDisposable
     /// <summary>True while our engine, not Sonar's APO, plays the channels.</summary>
     public bool UsingOwnEngine => Engine is not null;
 
+    /// <summary>Which channel each app plays on; null if this Windows doesn't offer per-app output.</summary>
+    public AppRouting? Apps { get; }
+
+    readonly AppOutputPolicy? _appOutputs;
     readonly Timer _saveSoon;
 
     /// <summary>Raised when the router starts or stops (e.g. after taking over from GG).</summary>
@@ -51,6 +55,11 @@ public sealed class AppHost : IDisposable
             EngineLease.RecoverStale(EngineLease.DefaultPath, Sonar);
         }
         Channels = Sonar;
+        _appOutputs = AppOutputPolicy.TryCreate(out var appError);
+        if (_appOutputs is null)
+            Log.Warn(appError ?? "Per-app routing isn't available");
+        else
+            Apps = new AppRouting(Endpoints, _appOutputs);
         _saveSoon = new Timer(_ => SaveConfigQuietly());
         Headset.ConnectedChanged += (_, connected) =>
         {
@@ -193,6 +202,7 @@ public sealed class AppHost : IDisposable
         _saveSoon.Dispose();
         Sonar?.Dispose();
         Headset.Dispose();
+        _appOutputs?.Dispose();
         Endpoints.Dispose();
     }
 }

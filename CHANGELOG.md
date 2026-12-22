@@ -37,6 +37,10 @@ version can change how things work.
   - If AudioMixer itself crashes, the engine gives the channels back to Sonar and stops. After a crash or a reboot, the next
     start does the same before anything else, so sound is never left going nowhere.
   - Taking the channels from Sonar no longer leaves a moment of silence: the engine starts before Sonar lets go.
+- **Per-app routing**, the way Sonar does it: send any app with sound open to Game, Chat, Media or Aux, or back to the default
+  (Game). Windows remembers it per program. Apps that pick their own output (like Discord), or only switch when they restart
+  their sound, are flagged instead of reported as moved. For now from the CLI: `apps` lists them, `route <app> <channel>`
+  sends one.
 - `crashtest` CLI command: kills and freezes the engine and kills its host, timing how fast Sonar gets the channels back.
   `routing` shows where Sonar is sending each channel.
 
