@@ -139,7 +139,8 @@
 
         <!-- ===== One channel strip ===== -->
         <DataTemplate x:Key="Strip" DataType="{x:Type vm:ChannelStripViewModel}">
-            <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,14,0">
+            <Border x:Name="strip" Style="{StaticResource Card}" Padding="16" Margin="0,0,14,0" AllowDrop="True"
+                    DragEnter="OnStripDragOver" DragOver="OnStripDragOver" DragLeave="OnStripDragLeave" Drop="OnStripDrop">
                 <DockPanel>
                     <!-- Name -->
                     <DockPanel DockPanel.Dock="Top">
@@ -152,7 +153,43 @@
                         <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="{Binding Apps}" Style="{StaticResource Label}" FontSize="12" TextTrimming="CharacterEllipsis"
-                               ToolTip="{Binding Apps}" Margin="20,2,0,14"/>
+                               ToolTip="{Binding Apps}" Margin="20,2,0,14" Visibility="{Binding Apps, Converter={StaticResource EmptyToCollapsed}}"/>
+
+                    <!-- The apps playing here: click one for where it can go, or drag it to another channel -->
+                    <c:PlainItemsControl DockPanel.Dock="Top" ItemsSource="{Binding AppChips}" Focusable="False" Margin="0,10,0,8">
+                        <c:PlainItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </c:PlainItemsControl.ItemsPanel>
+                        <c:PlainItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:AppChipViewModel}">
+                                <Button Style="{StaticResource AppChip}" ToolTip="{Binding ToolTip}" Click="OnAppChipClick"
+                                        PreviewMouseLeftButtonDown="OnAppChipMouseDown" PreviewMouseMove="OnAppChipMouseMove"
+                                        AutomationProperties.Name="{Binding Name, StringFormat={}{0}: choose a channel}">
+                                    <Button.ContextMenu>
+                                        <ContextMenu ItemsSource="{Binding Choices}">
+                                            <ContextMenu.ItemContainerStyle>
+                                                <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                    <Setter Property="Header" Value="{Binding Label}"/>
+                                                    <Setter Property="Command" Value="{Binding ChooseCommand}"/>
+                                                    <Setter Property="IsChecked" Value="{Binding IsCurrent, Mode=OneWay}"/>
+                                                    <Setter Property="IsEnabled" Value="{Binding IsHeader, Converter={StaticResource Invert}}"/>
+                                                </Style>
+                                            </ContextMenu.ItemContainerStyle>
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                    <!-- The app's icon (its name shows on hover and heads its menu); amber dot = it didn't move last time -->
+                                    <Grid Width="18" Height="18">
+                                        <Image Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{StaticResource Subtle}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Visibility="{Binding Icon, Converter={StaticResource NullToVisible}}"/>
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource Warn}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-4,-4"
+                                                 Visibility="{Binding DidNotMove, Converter={StaticResource BoolToVis}}"/>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </c:PlainItemsControl.ItemTemplate>
+                    </c:PlainItemsControl>
 
                     <!-- Where it goes (or, for the mic, where it comes from) -->
                     <ComboBox DockPanel.Dock="Top" ItemsSource="{Binding DeviceChoices}" SelectedItem="{Binding SelectedDevice}"
@@ -205,6 +242,9 @@
                 </DockPanel>
             </Border>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                    <Setter TargetName="strip" Property="BorderBrush" Value="{Binding Color}"/>
+                </DataTrigger>
                 <DataTrigger Binding="{Binding Muted}" Value="True">
                     <Setter TargetName="fader" Property="Fill" Value="{StaticResource LineHi}"/>
                     <Setter TargetName="volume" Property="Foreground" Value="{StaticResource Faint}"/>

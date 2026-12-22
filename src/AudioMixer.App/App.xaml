@@ -56,6 +56,8 @@
             <local:NumberFormatConverter x:Key="Num"/>
             <local:NameMatchesConverter x:Key="NameMatches"/>
             <local:InvertBoolToVisibilityConverter x:Key="InvertVis"/>
+            <local:EmptyToCollapsedConverter x:Key="EmptyToCollapsed"/>
+            <local:NullToVisibleConverter x:Key="NullToVisible"/>
 
             <!-- ===== Text ===== -->
             <!-- The font is set on the window (inherited), not here: a TextBlock-wide font would override icon fonts. -->
@@ -176,6 +178,79 @@
                 <Setter Property="Padding" Value="12,0"/>
                 <Setter Property="MinHeight" Value="36"/>
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            </Style>
+
+            <!-- An app in a channel strip: click for its menu, drag to another strip -->
+            <Style x:Key="AppChip" TargetType="Button">
+                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                <Setter Property="Background" Value="{StaticResource PanelHi}"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Margin" Value="0,0,5,5"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8"
+                                    Width="30" Height="30">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource LineHi}"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Menus, in the app's own dark look -->
+            <Style TargetType="ContextMenu">
+                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="HasDropShadow" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContextMenu">
+                            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource LineHi}" BorderThickness="1" CornerRadius="8" Padding="4">
+                                <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="MenuItem">
+                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuItem">
+                            <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="8,6,14,6" MinWidth="170">
+                                <DockPanel>
+                                    <TextBlock x:Name="check" DockPanel.Dock="Left" Width="20" Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12"
+                                               Foreground="{StaticResource Accent}" VerticalAlignment="Center" Visibility="Hidden"/>
+                                    <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsHighlighted" Value="True">
+                                    <Setter TargetName="b" Property="Background" Value="{StaticResource PanelHi}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="check" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Foreground" Value="{StaticResource Subtle}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <!-- On/off button (mute: red when on) -->

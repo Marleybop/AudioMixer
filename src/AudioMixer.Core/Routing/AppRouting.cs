@@ -15,8 +15,9 @@ namespace AudioMixer.Core.Routing;
 /// <param name="DeviceName">The device it's playing on.</param>
 /// <param name="Pinned">True if it has been sent to a device of its own, rather than following the Windows default.</param>
 /// <param name="Playing">True while it's making sound.</param>
+/// <param name="ExePath">Its program as a normal Windows path, for its icon; null when Windows won't say (an elevated app).</param>
 /// <param name="DidNotMove">Routing it last time didn't move its sound (see <see cref="AppRouteOutcome.KeptPlayingWhereItWas"/>).</param>
-public sealed record AppAudio(string Key, string Name, IReadOnlyList<int> ProcessIds, Channel? Channel, string? DeviceName,
+public sealed record AppAudio(string Key, string Name, string? ExePath, IReadOnlyList<int> ProcessIds, Channel? Channel, string? DeviceName,
     bool Pinned, bool Playing, bool DidNotMove);
 
 /// <summary>What happened when an app was routed.</summary>
@@ -67,18 +68,24 @@ public sealed class AppRouting(AudioEndpoints endpoints, AppOutputPolicy policy)
         var apps = new List<AppAudio>();
         foreach (var group in sessions.GroupBy(s => s.Key, StringComparer.OrdinalIgnoreCase))
         {
-            // Where it plays now: an active session if it has one, otherwise its most recent.
             var current = group.OrderByDescending(s => s.Active).First();
-            var device = all.FirstOrDefault(e => e.Id == current.DeviceId);
             var pids = group.Select(s => s.ProcessId).Distinct().ToList();
-            bool pinned;
-            try { pinned = pids.Any(pid => policy.GetOutput(pid) is not null); }
-            catch (Exception) { pinned = false; }
+            string? pinnedTo = null;
+            foreach (var pid in pids)
+            {
+                try { pinnedTo ??= policy.GetOutput(pid); }
+                catch (Exception) { } // a process that has just ended
+            }
+            var playing = group.Any(s => s.Active);
+            // Where it plays: while it's playing, where its sound is; while it's quiet, where it's been sent (if it has),
+            // since that's where it plays next.
+            var deviceId = !playing && pinnedTo is not null && all.Any(e => e.Id == pinnedTo) ? pinnedTo : current.DeviceId;
+            var device = all.FirstOrDefault(e => e.Id == deviceId);
             bool didNotMove;
             lock (_lock)
                 didNotMove = _didNotMove.Contains(group.Key);
-            apps.Add(new AppAudio(group.Key, current.Name, pids, device?.SonarChannel, device?.DisplayName, pinned,
-                group.Any(s => s.Active), didNotMove));
+            apps.Add(new AppAudio(group.Key, current.Name, group.Select(s => s.ExePath).FirstOrDefault(p => p is not null), pids,
+                device?.SonarChannel, device?.DisplayName, pinnedTo is not null, playing, didNotMove));
         }
         return apps.OrderByDescending(a => a.Playing).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
@@ -142,7 +149,7 @@ public sealed class AppRouting(AudioEndpoints endpoints, AppOutputPolicy policy)
 
     string? DefaultOutputId() => endpoints.GetDefaultId(EndpointFlow.Output, DeviceRole.Multimedia);
 
-    sealed record Session(string Key, string Name, int ProcessId, string DeviceId, bool Active);
+    sealed record Session(string Key, string Name, string? ExePath, int ProcessId, string DeviceId, bool Active);
 
     /// <summary>The apps' sessions on every active playback device (system sounds and AudioMixer itself left out).</summary>
     static List<Session> ReadSessions()
@@ -180,7 +187,7 @@ public sealed class AppRouting(AudioEndpoints endpoints, AppOutputPolicy policy)
             var pid = (int)session.GetProcessID;
             if (pid == 0 || Describe(pid, session) is not { } app || OwnProcesses.Contains(app.ProcessName))
                 return null;
-            return new Session(app.Key, app.Name, pid, deviceId, session.State == AudioSessionState.AudioSessionStateActive);
+            return new Session(app.Key, app.Name, app.ExePath, pid, deviceId, session.State == AudioSessionState.AudioSessionStateActive);
         }
         catch (COMException)
         {
@@ -206,15 +213,20 @@ public sealed class AppRouting(AudioEndpoints endpoints, AppOutputPolicy policy)
     }
 
     /// <summary>The app behind a session: its program path (from the session, which works even for elevated apps) and a name to show.</summary>
-    static (string Key, string Name, string ProcessName)? Describe(int pid, AudioSessionControl session)
+    static (string Key, string Name, string ProcessName, string? ExePath)? Describe(int pid, AudioSessionControl session)
     {
         string processName;
         string? description = null;
+        string? exePath = null;
         try
         {
             using var process = Process.GetProcessById(pid);
             processName = process.ProcessName;
-            try { description = process.MainModule?.FileVersionInfo.FileDescription; }
+            try
+            {
+                exePath = process.MainModule?.FileName;
+                description = process.MainModule?.FileVersionInfo.FileDescription;
+            }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // elevated or protected
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException)
@@ -225,6 +237,6 @@ public sealed class AppRouting(AudioEndpoints endpoints, AppOutputPolicy policy)
         var name = !string.IsNullOrWhiteSpace(session.DisplayName) && !session.DisplayName.StartsWith('@')
             ? session.DisplayName
             : !string.IsNullOrWhiteSpace(description) ? description! : processName;
-        return (key, name, processName);
+        return (key, name, processName, exePath);
     }
 }
