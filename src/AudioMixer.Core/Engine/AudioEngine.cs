@@ -15,7 +15,17 @@ public sealed record ChannelRoute(Channel Channel, string CaptureId, string? Out
 
 /// <summary>Live numbers for one channel, for the log, the CLI and the level meters.</summary>
 public sealed record ChannelStats(Channel Channel, string? OutputName, bool Playing, float Peak, double Ratio,
-    double BufferedFrames, long Underruns, long Overflows, long Resyncs);
+    double BufferedFrames, long Underruns, long Overflows, long Resyncs)
+{
+    /// <summary>Times the channel went quiet because its apps stopped (not a fault).</summary>
+    public long IdleStops { get; init; }
+
+    /// <summary>Gaps Windows reported in the channel's capture.</summary>
+    public long CaptureGaps { get; init; }
+
+    /// <summary>The reader's current safety margin, in frames.</summary>
+    public int MarginFrames { get; init; }
+}
 
 /// <summary>
 /// AudioMixer's own audio engine: captures every channel's virtual device, applies that channel's EQ, effects, volume and
@@ -25,9 +35,6 @@ public sealed record ChannelStats(Channel Channel, string? OutputName, bool Play
 /// </summary>
 public sealed class AudioEngine : IDisposable
 {
-    /// <summary>Audio kept buffered per channel against capture jitter (15 ms: capture arrives in 10 ms packets).</summary>
-    public static readonly TimeSpan BufferTarget = TimeSpan.FromMilliseconds(15);
-
     readonly MMDeviceEnumerator _enumerator = new();
     readonly object _lock = new();
     readonly Dictionary<Channel, Slot> _slots = new();
@@ -122,7 +129,7 @@ public sealed class AudioEngine : IDisposable
     public IReadOnlyList<string> Describe()
     {
         lock (_lock)
-            return [.. _slots.Values.Select(s => $"{s.Route.Channel}: capture {s.Capture.Describe()}, buffer target {BufferTarget.TotalMilliseconds:0} ms"),
+            return [.. _slots.Values.Select(s => $"{s.Route.Channel}: capture {s.Capture.Describe()}, buffered {s.Input.Reader.SmoothedFill * 1000 / s.Output.SampleRate:0.0} ms, margin {s.Input.Reader.MarginFrames * 1000 / s.Output.SampleRate} ms"),
                 .. _outputs.Values.Select(o => o.Describe())];
     }
 
@@ -131,7 +138,12 @@ public sealed class AudioEngine : IDisposable
         lock (_lock)
             return _slots.Values.Select(s => new ChannelStats(s.Route.Channel, s.Output.Name, s.Input.Reader.IsPlaying,
                 s.Input.Peak, s.Input.Reader.Ratio, s.Input.Reader.SmoothedFill, s.Input.Reader.Underruns,
-                s.Capture.Ring.Overflows, s.Input.Reader.Resyncs)).ToList();
+                s.Capture.Ring.Overflows, s.Input.Reader.Resyncs)
+            {
+                IdleStops = s.Input.Reader.IdleStops,
+                CaptureGaps = s.Capture.Discontinuities,
+                MarginFrames = s.Input.Reader.MarginFrames,
+            }).ToList();
     }
 
     void AddSlot(ChannelRoute route)
@@ -169,8 +181,7 @@ public sealed class AudioEngine : IDisposable
         }
         try
         {
-            var target = (int)(output.SampleRate * BufferTarget.TotalSeconds);
-            var reader = new DriftReader(capture.Ring, target, output.Bus.MaxFramesPerRead);
+            var reader = new DriftReader(capture.Ring, output.SampleRate, output.Bus.MaxFramesPerRead);
             var processor = new ChannelProcessor(output.SampleRate, MixBus.Channels)
             {
                 Voice = route.Channel == Channel.Chat,

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AudioMixer.Core.Engine;
 using AudioMixer.Core.Sonar;
 
@@ -178,6 +179,23 @@ public class EngineBufferTests
     }
 
     [Fact]
+    public void Ring_scores_how_late_each_write_came()
+    {
+        var ring = new AudioRing(2, 48000, 48000);
+        var packet = new float[480 * 2];
+        long T(double s) => (long)((s + 1) * System.Diagnostics.Stopwatch.Frequency);
+        ring.Write(packet, T(0.00));
+        ring.Write(packet, T(0.01));
+        Assert.InRange(ring.TakeWorstLateFrames(), -2, 2);       // on time
+        ring.Write(packet, T(0.045));                          // held up 25 ms
+        ring.Write(packet, T(0.045));                          // the burst behind it
+        Assert.InRange(ring.TakeWorstLateFrames(), 1198, 1202);
+        Assert.Equal(0, ring.TakeWorstLateFrames());           // taking it resets it
+        ring.Write(packet, T(1.0));                            // apps went quiet: not lateness
+        Assert.Equal(0, ring.TakeWorstLateFrames());
+    }
+
+    [Fact]
     public void Downmix_folds_7_1_to_stereo_and_back()
     {
         float[] frame = [1, 0, 1, 1, 1, 0, 0, 1]; // FL, FC, LFE, BL on the left side; SR on the right
@@ -206,78 +224,143 @@ public class EngineBufferTests
 public class DriftReaderTests
 {
     const int Block = 480; // 10 ms at 48 kHz
+    // Offset so no write is stamped 0, which the ring reads as "never written".
+    static long Ticks(double seconds) => (long)((seconds + 1) * Stopwatch.Frequency);
 
     [Fact]
-    public void Waits_for_the_margin_then_plays_the_input_unchanged()
+    public void Waits_for_its_target_then_plays_the_input_unchanged_after_a_fade_in()
     {
-        var ring = new AudioRing(2, 48000);
-        var reader = new DriftReader(ring, targetFrames: 960, maxFramesPerRead: Block);
+        var ring = new AudioRing(2, 48000, 48000);
+        var reader = new DriftReader(ring, 48000, maxFramesPerRead: Block);
         var output = new float[Block * 2];
 
-        ring.Write(Ramp(0, 480));
-        Assert.False(reader.Read(output)); // not enough buffered yet: silence
+        ring.Write(Ramp(0, 480), Ticks(0));
+        Assert.False(reader.Read(output, Ticks(0.001))); // not enough buffered yet: silence
         Assert.All(output, s => Assert.Equal(0, s));
 
-        ring.Write(Ramp(480, 960));
-        Assert.True(reader.Read(output));
+        ring.Write(Ramp(480, 2000), Ticks(0.010));
+        Assert.True(reader.Read(output, Ticks(0.011)));
         Assert.Equal(1.0, reader.Ratio, 0.001);
-        // At ratio 1 the output frames are the input frames.
-        Assert.Equal(0f, output[0], 0.001f);
-        Assert.Equal(100f, output[2 * 100], 0.001f);
+        // After the 5 ms fade-in the output frames are consecutive input frames.
+        for (var f = 241; f < Block; f++)
+            Assert.Equal(output[2 * (f - 1)] + 1, output[2 * f], 0.01f);
     }
 
     [Theory]
-    [InlineData(1.001)]  // capture clock 0.1 % fast
-    [InlineData(0.999)]  // capture clock 0.1 % slow
-    public void Keeps_the_buffer_near_its_target_when_the_clocks_differ(double captureSpeed)
+    [InlineData(1.0005)] // capture clock 500 ppm fast
+    [InlineData(0.9995)] // capture clock 500 ppm slow
+    public void Matches_the_capture_clock_and_holds_its_level(double captureSpeed)
     {
         var ring = new AudioRing(2, 48000);
-        var reader = new DriftReader(ring, targetFrames: 960, maxFramesPerRead: Block);
+        var reader = new DriftReader(ring, 48000, maxFramesPerRead: Block);
         var output = new float[Block * 2];
         double owed = 0;
-        var fill = 0;
-        for (var i = 0; i < 6000; i++) // 60 s
+        for (var i = 0; i < 12000; i++) // 120 s
         {
             owed += Block * captureSpeed;
             var frames = (int)owed;
             owed -= frames;
-            ring.Write(new float[frames * 2]);
-            fill = ring.AvailableFrames; // what the reader sees
-            reader.Read(output);
+            ring.Write(new float[frames * 2], Ticks(i * 0.01));
+            reader.Read(output, Ticks(i * 0.01 + 0.004));
         }
-        Assert.InRange(fill, 960 - 120, 960 + 120);
         Assert.Equal(0, reader.Underruns);
         Assert.Equal(0, reader.Resyncs);
-        Assert.Equal(captureSpeed, reader.Ratio, 0.0003);
+        Assert.Equal(captureSpeed, reader.Ratio, 0.0001);
+        // One read + half a packet + the 5 ms margin = 963 frames.
+        Assert.InRange(reader.SmoothedFill, 963 - 48, 963 + 48);
     }
 
     [Fact]
-    public void A_quiet_channel_goes_silent_and_restarts_with_the_full_margin()
+    public void A_channel_whose_apps_stop_fades_out_and_counts_as_idle_not_a_fault()
     {
         var ring = new AudioRing(2, 48000);
-        var reader = new DriftReader(ring, targetFrames: 960, maxFramesPerRead: Block);
+        var reader = new DriftReader(ring, 48000, maxFramesPerRead: Block);
         var output = new float[Block * 2];
-        ring.Write(new float[2000 * 2]);
-        Assert.True(reader.Read(output));
-        while (reader.Read(output)) { }       // drains, then stops
-        Assert.False(reader.IsPlaying);
-        ring.Write(new float[200 * 2]);
-        Assert.False(reader.Read(output));   // below the margin: still waiting
-        ring.Write(new float[800 * 2]);
-        Assert.True(reader.Read(output));
+        var t = 0.0;
+        for (var i = 0; i < 10; i++, t += 0.01) // 100 ms of audio in 10 ms packets, then the app stops
+        {
+            ring.Write(Enumerable.Repeat(0.5f, 480 * 2).ToArray(), Ticks(t));
+            reader.Read(output, Ticks(t + 0.005));
+        }
+        var last = new float[output.Length];
+        while (reader.IsPlaying)
+        {
+            reader.Read(output, Ticks(t += 0.01));
+            if (!reader.IsPlaying) output.CopyTo(last);
+        }
+        for (var i = 0; i < 20; i++)
+            reader.Read(output, Ticks(t += 0.01)); // stays quiet past the 100 ms decision
+        Assert.Equal(0, reader.Underruns);
+        Assert.Equal(1, reader.IdleStops);
+        output = last;
+        // The last block fades from the audio to silence: no step.
+        Assert.True(Math.Abs(output[0]) <= 0.5f && output[^1] == 0);
+        Assert.True(Math.Abs(output[2] - output[0]) < 0.02f);
     }
 
     [Fact]
-    public void A_backlog_after_a_stall_is_dropped()
+    public void Running_dry_while_audio_still_arrives_is_an_underrun_and_widens_the_margin()
     {
         var ring = new AudioRing(2, 48000);
-        var reader = new DriftReader(ring, targetFrames: 960, maxFramesPerRead: Block);
-        ring.Write(new float[960 * 2]);
-        reader.Read(new float[Block * 2]);   // playing
-        ring.Write(new float[10000 * 2]);     // a stalled reader comes back to a backlog
-        reader.Read(new float[Block * 2]);
+        var reader = new DriftReader(ring, 48000, maxFramesPerRead: Block);
+        var output = new float[Block * 2];
+        ring.Write(new float[2000 * 2], Ticks(0));
+        Assert.True(reader.Read(output, Ticks(0.001)));
+        var margin = reader.MarginFrames;
+        // Packets keep coming but too small: the ring drains while capture is clearly still running.
+        var t = 0.0;
+        for (var i = 0; i < 40 && reader.Underruns == 0; i++)
+        {
+            t += 0.01;
+            ring.Write(new float[100 * 2], Ticks(t));
+            reader.Read(output, Ticks(t + 0.001));
+        }
+        Assert.Equal(1, reader.Underruns);
+        Assert.True(reader.MarginFrames >= margin + 240);
+    }
+
+    [Fact]
+    public void A_backlog_after_a_stall_is_dropped_without_a_step()
+    {
+        var ring = new AudioRing(2, 48000);
+        var reader = new DriftReader(ring, 48000, maxFramesPerRead: Block);
+        var output = new float[Block * 2];
+        ring.Write(Enumerable.Repeat(0.25f, 2000 * 2).ToArray(), Ticks(0));
+        reader.Read(output, Ticks(0.001));
+        reader.Read(output, Ticks(0.002)); // past the fade-in
+        ring.Write(Ramp(0, 10000), Ticks(0.003)); // a stalled reader comes back to a backlog
+        reader.Read(output, Ticks(0.004));
         Assert.Equal(1, reader.Resyncs);
-        Assert.InRange(ring.AvailableFrames, 400, 960);
+        Assert.InRange(ring.AvailableFrames, 700, 1800); // back near the target, not 10,000 frames behind
+        Assert.Equal(0.25f, output[0], 0.02f); // starts where the old audio left off
+    }
+
+    [Fact]
+    public void After_a_pause_the_old_sound_is_not_spliced_onto_the_new_one()
+    {
+        var ring = new AudioRing(2, 48000, 48000);
+        var reader = new DriftReader(ring, 48000, maxFramesPerRead: Block);
+        var output = new float[Block * 2];
+        var t = 0.0;
+        for (var i = 0; i < 10; i++, t += 0.01) // old sound at 0.5, then the app stops
+        {
+            ring.Write(Enumerable.Repeat(0.5f, 480 * 2).ToArray(), Ticks(t));
+            reader.Read(output, Ticks(t + 0.005));
+        }
+        for (var i = 0; i < 30; i++)
+            reader.Read(output, Ticks(t += 0.01));
+        Assert.Equal(1, reader.IdleStops);
+        Assert.Equal(0, ring.AvailableFrames); // the leftover was dropped
+
+        var heard = new List<float>();
+        for (var i = 0; i < 20; i++, t += 0.01) // new sound at -0.3
+        {
+            ring.Write(Enumerable.Repeat(-0.3f, 480 * 2).ToArray(), Ticks(t));
+            if (reader.Read(output, Ticks(t + 0.005)))
+                heard.AddRange(output.Where((_, k) => k % 2 == 0));
+        }
+        Assert.NotEmpty(heard);
+        Assert.All(heard, x => Assert.InRange(x, -0.31f, 0.0001f)); // fades in to -0.3; never any of the old 0.5
     }
 
     static float[] Ramp(int from, int to)
@@ -311,7 +394,7 @@ public class MixBusTests
         var ring = new AudioRing(2, 48000);
         ring.Write(Enumerable.Repeat(level, 960 * 2).ToArray());
         var processor = new ChannelProcessor(48000, 2) { Mix = mix };
-        var input = new BusInput("test", new DriftReader(ring, 960, 480), processor);
+        var input = new BusInput("test", new DriftReader(ring, 48000, 480), processor);
         bus.Add(input);
         return (ring, input);
     }

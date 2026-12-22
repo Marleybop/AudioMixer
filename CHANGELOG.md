@@ -29,6 +29,14 @@ version can change how things work.
   channel, at the right level, with no gaps, and how late.
 
 ### Fixed
+- **Crackling in AudioMixer's own engine.** It came in bursts of 10 ms dropouts about every 2.5 s, after minutes of clean sound.
+  - Cause: the engine read each channel's buffer level at a moment that depended on when capture and playback woke up. As that
+    timing slowly shifted, its clock correction wound up to its limit and drained the buffer. Every time it ran dry it cut the
+    sound hard.
+  - Now it judges the level from when each packet arrived, so the timing no longer matters. The clock correction is damped and
+    can't wind up. The safety margin grows by however late a packet actually came and shrinks only when it isn't needed. Running
+    dry, catching up, or an app going quiet fades instead of cutting.
+  - Measured on the headset: 325–520 clicks in 10 minutes before, 0 after. Latency is 49 ms on Game and Chat.
 - Nothing was routed through AudioMixer after GG was quit from its tray icon: GG turns all of Sonar's devices off in Windows when
   it quits that way, and AudioMixer only used devices that were already on. It now turns Game, Chat, Mic (and Media and Aux while
   they're in the mixer) back on by itself.
