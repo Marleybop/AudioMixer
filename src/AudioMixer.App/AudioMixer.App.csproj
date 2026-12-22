@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AudioMixer.Core\AudioMixer.Core.csproj" />
+    <!-- Built and copied next to the app, which starts it. -->
+    <ProjectReference Include="..\AudioMixer.Engine\AudioMixer.Engine.csproj" />
   </ItemGroup>
 
   <ItemGroup>

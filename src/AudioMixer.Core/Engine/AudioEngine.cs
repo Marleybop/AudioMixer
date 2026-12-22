@@ -33,7 +33,7 @@ public sealed record ChannelStats(Channel Channel, string? OutputName, bool Play
 /// APO did. Call <see cref="Apply"/> with the routes whenever they change; it reuses what it can, so a change to one
 /// channel doesn't interrupt the others.
 /// </summary>
-public sealed class AudioEngine : IDisposable
+public sealed class AudioEngine : IAudioEngine
 {
     readonly MMDeviceEnumerator _enumerator = new();
     readonly object _lock = new();
@@ -53,6 +53,11 @@ public sealed class AudioEngine : IDisposable
 
     /// <summary>Something stopped by itself (a device went away or changed format). Re-apply the routes to recover.</summary>
     public event EventHandler? Faulted;
+
+    /// <summary>Always true: in this process, the engine is there until it's disposed.</summary>
+    public bool IsAvailable => true;
+
+    event EventHandler? IAudioEngine.AvailabilityChanged { add { } remove { } }
 
     /// <summary>Sets up, moves or tears down channels so they match <paramref name="routes"/>. Problems are returned, not thrown.</summary>
     public IReadOnlyList<string> Apply(IEnumerable<ChannelRoute> routes)

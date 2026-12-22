@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The audio engine on its own: started and watched by the app, so nothing in the app can stall or crash the sound.
+       WinExe so it never opens a console window. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>AudioMixer.Engine</AssemblyName>
+    <Product>AudioMixer</Product>
+    <ApplicationIcon>..\AudioMixer.App\Assets\AudioMixer.ico</ApplicationIcon>
+    <!-- Workstation GC, not concurrent: in steady state the engine allocates nothing, so there's nothing to collect. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AudioMixer.Core\AudioMixer.Core.csproj" />
+  </ItemGroup>
+
+</Project>

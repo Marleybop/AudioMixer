@@ -2,6 +2,7 @@ using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Engine;
+using AudioMixer.Core.Engine.Hosting;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Sonar;
 
@@ -33,14 +34,15 @@ public sealed class Router : IDisposable
     readonly AudioEndpoints _endpoints;
     readonly NovaProWireless? _headset;
     readonly SonarEngine? _sonar;
-    readonly AudioEngine? _engine;
+    readonly IAudioEngine? _engine;
     readonly IChannelControl? _control;
+    readonly string? _leasePath;
     readonly object _lock = new();
     readonly Timer _evaluateTimer;
     AppConfig _config;
     MicBridge? _micBridge;
     readonly Dictionary<Channel, string?> _appliedOutputs = new();
-    bool _disposed;
+    volatile bool _disposed;
 
     public RouteState State { get; private set; } = new(null, null, false, false, null, []);
 
@@ -55,20 +57,28 @@ public sealed class Router : IDisposable
 
     public event EventHandler<RouteState>? StateChanged;
 
-    /// <param name="engine">AudioMixer's own engine, to play the channels instead of Sonar's APO; null = Sonar does it.</param>
+    /// <param name="engine">
+    /// AudioMixer's own engine, to play the channels instead of Sonar's APO; null = Sonar does it. While it's unavailable
+    /// (being restarted), Sonar plays them.
+    /// </param>
     /// <param name="control">Where volume, sound and ChatMix go (Sonar, or the engine's control).</param>
+    /// <param name="leasePath">Where to record what to give back to Sonar while the engine has the channels (<see cref="EngineLease"/>).</param>
     public Router(AudioEndpoints endpoints, NovaProWireless? headset, SonarEngine? sonar, AppConfig config,
-        AudioEngine? engine = null, IChannelControl? control = null)
+        IAudioEngine? engine = null, IChannelControl? control = null, string? leasePath = null)
     {
         _endpoints = endpoints;
         _headset = headset;
         _sonar = sonar;
         _engine = engine;
         _control = control ?? sonar;
-        if (_engine is not null)
-            _engine.Faulted += (_, _) => RequestEvaluate(); // a device went away: rebuild what's left
+        _leasePath = leasePath;
         _config = config;
         _evaluateTimer = new Timer(_ => Evaluate());
+        if (_engine is not null)
+        {
+            _engine.Faulted += OnEngineFaulted;
+            _engine.AvailabilityChanged += OnEngineAvailabilityChanged;
+        }
 
         // Never evaluate on the notifying thread: Windows audio notifications must return immediately
         // and must not call back into the audio stack, so every trigger just schedules a pass.
@@ -90,7 +100,21 @@ public sealed class Router : IDisposable
     }
 
     /// <summary>Schedules an evaluation shortly on a timer thread (coalesces bursts of events).</summary>
-    public void RequestEvaluate() => _evaluateTimer.Change(TimeSpan.FromMilliseconds(100), Timeout.InfiniteTimeSpan);
+    public void RequestEvaluate() => Schedule(TimeSpan.FromMilliseconds(100));
+
+    void OnEngineFaulted(object? sender, EventArgs e) => RequestEvaluate(); // a device went away: rebuild what's left
+
+    // Lost or back: move the channels at once, not after the usual pause for bursts of device events.
+    void OnEngineAvailabilityChanged(object? sender, EventArgs e) => Schedule(TimeSpan.Zero);
+
+    /// <summary>Never throws: events can still arrive while (or after) the router is disposed.</summary>
+    void Schedule(TimeSpan after)
+    {
+        if (_disposed)
+            return;
+        try { _evaluateTimer.Change(after, Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) { }
+    }
 
     /// <summary>Re-reads device state and applies the routing. Cheap and idempotent; called on every change.</summary>
     public void Evaluate()
@@ -117,12 +141,29 @@ public sealed class Router : IDisposable
             var sonarActive = _sonar is not null && SonarEndpoint(all, Channel.Game, EndpointFlow.Output) is not null;
             if (sonarActive)
             {
-                if (_engine is not null)
-                    ApplyEngineRouting(channelOutputs, input, all, problems);
+                // The lease comes first: without it on disk, a crash would leave the channels going nowhere.
+                // The engine takes only the channels it can capture (Media and Aux are off in Windows while they're not in
+                // the mixer): every channel taken from Sonar is one more to give back, and each change costs Sonar tens of ms.
+                // Channels it still holds from before stay in the lease until they've been given back.
+                var taken = channelOutputs.Where(kv => SonarEndpoint(all, kv.Key, EndpointFlow.Output) is not null)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
+                var leased = channelOutputs.Where(kv => taken.ContainsKey(kv.Key) || (_engineMode && _appliedOutputs.ContainsKey(kv.Key)))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
+                if (_engine is { IsAvailable: true } && WriteLease(leased, problems))
+                {
+                    EnterEngineMode();
+                    ApplyEngineRouting(taken, input, all, problems);
+                    GiveBackDropped(taken, channelOutputs, problems);
+                }
                 else
                 {
+                    if (_engineMode)
+                        HandBackToSonar();
+                    if (_engine is { IsAvailable: false })
+                        problems.Add("AudioMixer's audio engine isn't running: Sonar is playing the channels meanwhile.");
                     ApplySonarRouting(channelOutputs, problems);
                     ApplyMicBridge(input, all, problems);
+                    SettleOwedHandBack(problems);
                 }
             }
             if (_config.ManageWindowsDefaults)
@@ -291,8 +332,10 @@ public sealed class Router : IDisposable
     }
 
     /// <summary>
-    /// Our engine plays the channels: Sonar's APO stops sending them anywhere (it still tells the mic's echo cancelling
-    /// where each channel plays), and the engine captures each channel's device and plays it on its output.
+    /// Our engine plays the channels: the engine captures each channel's device and plays it on its output, then Sonar's APO
+    /// stops sending them anywhere (it still tells the mic's echo cancelling where each channel plays). In that order, so
+    /// a takeover overlaps for a moment instead of going silent while the engine opens its devices. The lease is already on
+    /// disk (<see cref="Evaluate"/> writes it first), so from here on a crash can always be undone.
     /// </summary>
     void ApplyEngineRouting(Dictionary<Channel, AudioEndpoint?> outputs, AudioEndpoint? mic, IReadOnlyList<AudioEndpoint> all,
         List<string> problems)
@@ -300,70 +343,212 @@ public sealed class Router : IDisposable
         var routes = new List<ChannelRoute>();
         foreach (var (channel, output) in outputs)
         {
-            if (!_appliedOutputs.TryGetValue(channel, out var applied) || applied != output?.Id)
-            {
-                try
-                {
-                    _sonar!.SetOutputDevice(channel, null);
-                    _sonar.SetString(Channel.Mic, AecDeviceSetting(channel), output?.Id ?? "");
-                    _appliedOutputs[channel] = output?.Id;
-                }
-                catch (Exception e)
-                {
-                    problems.Add($"Couldn't take {channel} over from Sonar: {e.Message}");
-                    _appliedOutputs.Remove(channel);
-                    continue;
-                }
-            }
             // Media and Aux are off in Windows while they're not in the mixer: nothing to capture.
             if (SonarEndpoint(all, channel, EndpointFlow.Output) is { } source)
                 routes.Add(new ChannelRoute(channel, source.Id, output?.Id));
         }
-        _engineMic = false;
         // The mic: the engine runs the voice chain and plays it into the virtual mic, so Sonar's own mic processing goes off.
-        if (mic is not null && SonarEndpoint(all, Channel.Mic, EndpointFlow.Output) is { } virtualMic)
-        {
-            TakeMicFromSonar(problems);
-            _engineMic = true;
+        var virtualMic = mic is null ? null : SonarEndpoint(all, Channel.Mic, EndpointFlow.Output);
+        if (mic is not null && virtualMic is not null)
             routes.Add(new ChannelRoute(Channel.Mic, mic.Id, virtualMic.Id) { EchoReferenceId = outputs.GetValueOrDefault(Channel.Chat)?.Id });
-        }
         problems.AddRange(_engine!.Apply(routes));
+        _lastEngineRoutes = routes;
+
+        var stillOnSonar = new HashSet<Channel>();
+        foreach (var (channel, output) in outputs)
+        {
+            if (_appliedOutputs.TryGetValue(channel, out var applied) && applied == output?.Id)
+                continue;
+            try
+            {
+                _sonar!.SetOutputDevice(channel, null);
+            }
+            catch (Exception e)
+            {
+                problems.Add($"Couldn't take {channel} over from Sonar: {e.Message}");
+                _appliedOutputs.Remove(channel);
+                stillOnSonar.Add(channel);
+                continue;
+            }
+            _appliedOutputs[channel] = output?.Id;
+            // This only tells the mic's echo cancelling where the channel plays: failing it doesn't change who plays it.
+            try { _sonar.SetString(Channel.Mic, AecDeviceSetting(channel), output?.Id ?? ""); }
+            catch (Exception e) { problems.Add($"Couldn't tell the mic's echo cancelling where {channel} plays: {e.Message}"); }
+        }
+        _engineMic = mic is not null && virtualMic is not null && TakeMicFromSonar(problems);
+        if (mic is not null && virtualMic is not null && !_engineMic)
+            stillOnSonar.Add(Channel.Mic);
+        // Whatever Sonar wouldn't let go of would play twice: leave it to Sonar alone, and try again shortly.
+        if (stillOnSonar.Count > 0)
+        {
+            problems.AddRange(_engine.Apply(routes.Where(r => !stillOnSonar.Contains(r.Channel))));
+            Schedule(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    /// <summary>
+    /// Channels the engine took but can't capture any more (removed from the mixer): Sonar gets them back. They leave the
+    /// lease on the next pass, once they're no longer held.
+    /// </summary>
+    void GiveBackDropped(Dictionary<Channel, AudioEndpoint?> taken, Dictionary<Channel, AudioEndpoint?> outputs, List<string> problems)
+    {
+        foreach (var channel in _appliedOutputs.Keys.Where(c => !taken.ContainsKey(c)).ToList())
+        {
+            try
+            {
+                _sonar!.SetOutputDevice(channel, outputs.GetValueOrDefault(channel)?.Id);
+                _appliedOutputs.Remove(channel);
+            }
+            catch (Exception e)
+            {
+                problems.Add($"Couldn't give {channel} back to Sonar: {e.Message}");
+                Schedule(TimeSpan.FromSeconds(3));
+            }
+        }
     }
 
     bool? _sonarMicWasOn;
     bool _engineMic;
 
-    void TakeMicFromSonar(List<string> problems)
+    /// <summary>True while our engine, not Sonar, has the channels (and the lease is held).</summary>
+    bool _engineMode;
+
+    /// <summary>What Sonar refused to take back on the last hand-back; retried on every pass until it goes.</summary>
+    EngineLease? _owed;
+
+    /// <summary>Turns Sonar's own mic processing off, recording first how it was. False if the engine mustn't play the mic.</summary>
+    bool TakeMicFromSonar(List<string> problems)
     {
         if (_sonarMicWasOn is not null)
-            return;
+            return true;
+        bool wasOn;
+        try { wasOn = _sonar!.GetBool(Channel.Mic, ApoSetting.CaptureState); }
+        catch (Exception e)
+        {
+            problems.Add($"Couldn't take the mic over from Sonar: {e.Message}");
+            return false;
+        }
+        _sonarMicWasOn = wasOn;
+        if (!WriteLease(_leaseOutputs ?? [], problems))
+        {
+            _sonarMicWasOn = null;
+            return false;
+        }
         try
         {
-            _sonarMicWasOn = _sonar!.GetBool(Channel.Mic, ApoSetting.CaptureState);
             _sonar.SetBool(Channel.Mic, ApoSetting.CaptureState, false);
+            return true;
         }
         catch (Exception e)
         {
             problems.Add($"Couldn't take the mic over from Sonar: {e.Message}");
+            _sonarMicWasOn = null; // nothing changed; the lease restoring it to how it was is harmless
+            return false;
         }
     }
 
-    /// <summary>Gives the channels back to Sonar's APO on the devices they were playing on, then stops the engine.</summary>
+    /// <summary>Starting to play the channels on our engine: Sonar-mode state doesn't carry over.</summary>
+    void EnterEngineMode()
+    {
+        if (_engineMode)
+            return;
+        _engineMode = true;
+        _appliedOutputs.Clear();
+        _owed = null; // the engine is taking those channels anyway
+        _micBridge?.Dispose(); // the engine plays the mic into the virtual mic itself
+        _micBridge = null;
+    }
+
+    /// <summary>
+    /// Gives the channels back to Sonar's APO on the devices they were playing on, then stops the engine's routes (if the
+    /// engine is still there to stop: when it died, there's nothing left to stop). Whatever Sonar refuses stays in the lease
+    /// and in <see cref="_owed"/>, and the engine keeps playing it meanwhile if it can.
+    /// </summary>
     void HandBackToSonar()
     {
-        if (_sonarMicWasOn is { } micWasOn)
+        var lease = new EngineLease
         {
-            try { _sonar!.SetBool(Channel.Mic, ApoSetting.CaptureState, micWasOn); }
-            catch (Exception e) { Log.Warn("Couldn't give the mic's processing back to Sonar", e); }
-            _sonarMicWasOn = null;
-        }
-        foreach (var (channel, output) in State.ChannelOutputs)
+            Outputs = _leaseOutputs ?? State.ChannelOutputs.ToDictionary(kv => kv.Key, kv => kv.Value?.Id),
+            SonarMicWasOn = _sonarMicWasOn,
+        };
+        _engineMode = false;
+        _engineMic = false;
+        _leaseOutputs = null;
+        _leaseWritten = null;
+        Settle(lease);
+    }
+
+    /// <summary>Retries what Sonar refused last time, as long as the channels are meant to be on Sonar.</summary>
+    void SettleOwedHandBack(List<string> problems)
+    {
+        if (_owed is null)
+            return;
+        Settle(_owed);
+        if (_owed is not null)
+            problems.Add($"Sonar hasn't taken back {string.Join(", ", _owed.Outputs.Keys)}{(_owed.SonarMicWasOn is null ? "" : " and the mic")} yet; trying again.");
+    }
+
+    void Settle(EngineLease lease)
+    {
+        var owed = _leasePath is null ? lease.HandBack(_sonar!) : EngineLease.HandBackAndSettle(lease, _leasePath, _sonar!);
+        foreach (var (channel, output) in lease.Outputs)
         {
-            try { _sonar!.SetOutputDevice(channel, output?.Id); }
-            catch (Exception e) { Log.Warn($"Couldn't give {channel} back to Sonar", e); }
+            if (owed is null || !owed.Outputs.ContainsKey(channel))
+                _appliedOutputs[channel] = output; // only what really went back; the rest is retried
+            else
+                _appliedOutputs.Remove(channel);
         }
-        try { _engine!.Apply([]); }
-        catch (Exception e) { Log.Warn("Couldn't stop the audio engine cleanly", e); }
+        _sonarMicWasOn = owed?.SonarMicWasOn;
+        _owed = owed;
+        if (_engine is { IsAvailable: true })
+        {
+            // Keep playing on the engine only what Sonar hasn't taken, so nothing goes silent.
+            var keep = owed is null ? [] : _lastEngineRoutes.Where(r =>
+                owed.Outputs.ContainsKey(r.Channel) || (r.Channel == Channel.Mic && owed.SonarMicWasOn is not null)).ToList();
+            try { _engine.Apply(keep); }
+            catch (Exception e) { Log.Warn("Couldn't stop the audio engine cleanly", e); }
+        }
+        if (owed is not null)
+            Schedule(TimeSpan.FromSeconds(3));
+    }
+
+    List<ChannelRoute> _lastEngineRoutes = [];
+    Dictionary<Channel, string?>? _leaseOutputs;
+    string? _leaseWritten;
+
+    /// <summary>
+    /// Records what to give back to Sonar (only when that changed, so routine passes don't touch the disk). False if it
+    /// couldn't be written: then the engine mustn't take anything more from Sonar.
+    /// </summary>
+    bool WriteLease(Dictionary<Channel, AudioEndpoint?> outputs, List<string> problems) =>
+        WriteLease(outputs.ToDictionary(kv => kv.Key, kv => kv.Value?.Id), problems);
+
+    bool WriteLease(Dictionary<Channel, string?> outputs, List<string> problems)
+    {
+        if (_leasePath is null)
+        {
+            _leaseOutputs = outputs;
+            return true;
+        }
+        var text = string.Join(";", outputs.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}")) + $"|{_sonarMicWasOn}";
+        if (text == _leaseWritten && File.Exists(_leasePath))
+        {
+            _leaseOutputs = outputs;
+            return true;
+        }
+        try
+        {
+            new EngineLease { Outputs = outputs, SonarMicWasOn = _sonarMicWasOn }.Write(_leasePath);
+            _leaseWritten = text;
+            _leaseOutputs = outputs;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("Couldn't write the engine lease", e);
+            problems.Add("Couldn't record what to give back to Sonar if AudioMixer stops, so Sonar keeps playing the channels.");
+            return false;
+        }
     }
 
     void OnChatMix(object? sender, (int Game, int Chat) dial)
@@ -395,6 +580,11 @@ public sealed class Router : IDisposable
 
     public void Dispose()
     {
+        if (_engine is not null)
+        {
+            _engine.Faulted -= OnEngineFaulted;
+            _engine.AvailabilityChanged -= OnEngineAvailabilityChanged;
+        }
         lock (_lock)
         {
             _disposed = true;
@@ -402,7 +592,7 @@ public sealed class Router : IDisposable
             _micBridge?.Dispose();
             _micBridge = null;
             // Sonar first, then stop the engine: a moment of both beats a moment of neither.
-            if (_engine is not null && _sonar is not null)
+            if (_engineMode && _sonar is not null)
                 HandBackToSonar();
             // Leave no channel attenuated once we stop managing ChatMix (Sonar never resets Media/Aux).
             try { _sonar?.SetChatMixBalance(0); }

@@ -6,6 +6,8 @@
 //   denoise — run a WAV through the mic's noise cancelling (see DenoiseCommand)
 //   meter   — peak level of what a playback device plays (default the headset)
 //   engine  — run AudioMixer's own engine on some channels for a while (see EngineCommand)
+//   routing — where Sonar's APO sends each channel right now
+//   crashtest — kill and freeze the engine process, and kill its host: Sonar must get the channels back (see CrashTestCommand)
 using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Headset;
@@ -176,6 +178,21 @@ switch (command)
         break;
     case "mic-check":
         await MicCheckCommand.Run(endpoints);
+        break;
+    case "routing":
+        // routing: where Sonar's APO is sending each channel right now (empty = nowhere, e.g. while our engine plays it)
+        using (var sonar = SonarEngine.TryCreate(out var error) ?? throw new InvalidOperationException(error))
+            foreach (var channel in new[] { Channel.Game, Channel.Chat, Channel.Media, Channel.Aux })
+            {
+                var id = sonar.GetOutputDevice(channel);
+                Console.WriteLine($"{channel,-6} {(id == "" ? "(nowhere)" : endpoints.Find(id)?.DisplayName ?? id)}");
+            }
+        break;
+    case "crashtest":
+        Environment.ExitCode = CrashTestCommand.Run(endpoints, args);
+        break;
+    case "crashtest-child":
+        CrashTestCommand.Child(endpoints, args[1]);
         break;
     case "latency":
         await LatencyCommand.Run(endpoints, args);

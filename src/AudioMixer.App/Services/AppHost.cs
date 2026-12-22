@@ -2,6 +2,7 @@ using AudioMixer.Core.Audio;
 using AudioMixer.Core.Config;
 using AudioMixer.Core.Diagnostics;
 using AudioMixer.Core.Engine;
+using AudioMixer.Core.Engine.Hosting;
 using AudioMixer.Core.Headset;
 using AudioMixer.Core.Routing;
 using AudioMixer.Core.Sonar;
@@ -23,7 +24,7 @@ public sealed class AppHost : IDisposable
     public Router? Router { get; private set; }
 
     /// <summary>AudioMixer's own engine while it's the one playing the channels (<see cref="EngineKind.AudioMixer"/>).</summary>
-    public AudioEngine? Engine { get; private set; }
+    public IAudioEngine? Engine { get; private set; }
 
     /// <summary>Where channel volume, mute, sound and ChatMix go: our engine while it runs, otherwise Sonar.</summary>
     public IChannelControl? Channels { get; private set; }
@@ -43,6 +44,12 @@ public sealed class AppHost : IDisposable
         Config = AppConfig.Load();
         Sonar = SonarEngine.TryCreate(out var error);
         SonarError = error;
+        if (Sonar is not null)
+        {
+            // A crash or reboot while our engine had the channels: give them back to Sonar before anything else.
+            StopStrayEngines();
+            EngineLease.RecoverStale(EngineLease.DefaultPath, Sonar);
+        }
         Channels = Sonar;
         _saveSoon = new Timer(_ => SaveConfigQuietly());
         Headset.ConnectedChanged += (_, connected) =>
@@ -71,10 +78,13 @@ public sealed class AppHost : IDisposable
     {
         if (Config.Engine == EngineKind.AudioMixer && Sonar is not null)
         {
-            Engine = new AudioEngine();
+            // Its own process, restarted if it dies; Sonar plays the channels while it's down.
+            var engine = new EngineSupervisor(new ProcessEngineLauncher(ProcessEngineLauncher.DefaultExePath, EngineLease.DefaultPath));
+            engine.Start();
+            Engine = engine;
             Channels = new EngineChannelControl(Engine, Sonar, () => Config, () => _saveSoon.Change(800, Timeout.Infinite));
         }
-        Router = new Router(Endpoints, Headset, Sonar, Config, Engine, Channels);
+        Router = new Router(Endpoints, Headset, Sonar, Config, Engine, Channels, EngineLease.DefaultPath);
     }
 
     void StopRouter()
@@ -111,6 +121,26 @@ public sealed class AppHost : IDisposable
     {
         try { StopRouter(); }
         catch (Exception e) { Log.Error("Couldn't hand the channels back to Sonar", e); }
+    }
+
+    /// <summary>Engines left running by an earlier copy of the app that died: they'd be playing channels nobody controls.</summary>
+    static void StopStrayEngines()
+    {
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(ProcessEngineLauncher.ExeName)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (string.Equals(process.MainModule?.FileName, ProcessEngineLauncher.DefaultExePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Log.Warn($"Stopping an audio engine left over from before (process {process.Id})");
+                        process.Kill();
+                    }
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } // gone, or not ours
+            }
+        }
     }
 
     void SaveConfigQuietly()

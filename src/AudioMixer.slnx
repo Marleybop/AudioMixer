@@ -2,5 +2,6 @@
   <Project Path="AudioMixer.App/AudioMixer.App.csproj" />
   <Project Path="AudioMixer.Cli/AudioMixer.Cli.csproj" />
   <Project Path="AudioMixer.Core/AudioMixer.Core.csproj" />
+  <Project Path="AudioMixer.Engine/AudioMixer.Engine.csproj" />
   <Project Path="AudioMixer.Tests/AudioMixer.Tests.csproj" />
 </Solution>
