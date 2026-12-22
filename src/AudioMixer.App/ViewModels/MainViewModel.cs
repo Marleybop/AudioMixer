@@ -551,7 +551,10 @@ public sealed partial class MainViewModel : ObservableObject
                     strip.AppChips.Add(chip);
                 }
                 chip.Update(app);
-                chip.Choices = Choices(chip, channels);
+                // Rebuilding the list would knock the focus out of a menu that's open, so only when something changed.
+                var choices = Choices(chip, channels);
+                if (!choices.Select(c => (c.Label, c.IsCurrent)).SequenceEqual(chip.Choices.Select(c => (c.Label, c.IsCurrent))))
+                    chip.Choices = choices;
             }
             strip.Apps = strip.AppChips.Count == 0 ? "No apps playing" : "";
         }
@@ -565,6 +568,11 @@ public sealed partial class MainViewModel : ObservableObject
         return choices;
     }
 
+    Task _routes = Task.CompletedTask;
+
+    /// <summary>Waits (briefly) for routes still being made, before the app shuts down.</summary>
+    public void FinishRoutes() => _routes.Wait(TimeSpan.FromSeconds(3));
+
     /// <summary>Sends an app to a channel (null = back to the default), then says how it went.</summary>
     public void RouteApp(AppChipViewModel chip, Channel? channel)
     {
@@ -572,7 +580,10 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         var app = chip.App;
         var where = channel?.ToString() ?? "the default";
-        Task.Run(() => routing.Route(app, channel)).ContinueWith(t =>
+        // One at a time, in the order chosen: two quick picks for the same app must end on the second.
+        var route = _routes.ContinueWith(_ => routing.Route(app, channel), TaskScheduler.Default);
+        _routes = route;
+        route.ContinueWith(t =>
         {
             if (t.Exception is { } error)
             {

@@ -137,6 +137,8 @@ public sealed partial class MainViewModel
     /// <summary>Hands the base station's screen back and lets go of everything when AudioMixer quits.</summary>
     public void Shutdown()
     {
+        _appsTimer.Stop();
+        FinishRoutes(); // a route in progress finishes before the host releases what it uses
         _feeds.Dispose();
         _oled.Release();
         _screensWatcher?.Dispose();

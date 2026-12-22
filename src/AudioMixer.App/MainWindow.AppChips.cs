@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     Point _chipPressedAt;
     bool _chipDragged;
+    long _ignoreClicksUntil; // the mouse-up that ends a drag mustn't also open the menu
 
     void OnAppChipMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -26,11 +27,14 @@ public partial class MainWindow
             return;
         _chipDragged = true;
         DragDrop.DoDragDrop(button, new DataObject(typeof(AppChipViewModel), chip), DragDropEffects.Move);
+        // The drag is over (dropped or cancelled): only the click that ended it is ignored; keys and screen readers still work.
+        _chipDragged = false;
+        _ignoreClicksUntil = Environment.TickCount64 + 300;
     }
 
     void OnAppChipClick(object sender, RoutedEventArgs e)
     {
-        if (_chipDragged || sender is not Button { ContextMenu: { } menu } button)
+        if (Environment.TickCount64 < _ignoreClicksUntil || sender is not Button { ContextMenu: { } menu } button)
             return;
         menu.PlacementTarget = button;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;

@@ -27,8 +27,12 @@ public sealed class AppOutputPolicy : IDisposable
     const int RoleMultimedia = 1;
 
     IntPtr _factory;
+    readonly Lock _gate = new(); // a call and Dispose never overlap: the factory is released only once no call is using it
 
     AppOutputPolicy(IntPtr factory) => _factory = factory;
+
+    /// <summary>The factory, for one call made while holding <see cref="_gate"/>.</summary>
+    IntPtr Factory => _factory != IntPtr.Zero ? _factory : throw new ObjectDisposedException(nameof(AppOutputPolicy));
 
     /// <summary>Opens it, or returns null (with why) on a Windows that doesn't have it.</summary>
     public static AppOutputPolicy? TryCreate(out string? error)
@@ -62,20 +66,32 @@ public sealed class AppOutputPolicy : IDisposable
     /// </summary>
     public void SetOutput(int processId, string? deviceId) => OnMta(() =>
     {
+        lock (_gate)
+            return Set(processId, deviceId);
+    });
+
+    int Set(int processId, string? deviceId)
+    {
         var device = string.IsNullOrEmpty(deviceId) ? IntPtr.Zero : HString.Create(DevicePrefix + deviceId + RenderInterface);
         try
         {
             foreach (var role in (ReadOnlySpan<int>)[RoleMultimedia, RoleConsole])
-                Marshal.ThrowExceptionForHR(CallSet(_factory, (uint)processId, Render, role, device));
+                Marshal.ThrowExceptionForHR(CallSet(Factory, (uint)processId, Render, role, device));
         }
         finally { HString.Delete(device); }
         return 0;
-    });
+    }
 
     /// <summary>The device <paramref name="processId"/> has been sent to (MMDevice id), or null if it follows the default.</summary>
     public string? GetOutput(int processId) => OnMta(() =>
     {
-        Marshal.ThrowExceptionForHR(CallGet(_factory, (uint)processId, Render, RoleMultimedia, out var value));
+        lock (_gate)
+            return Get(processId);
+    });
+
+    string? Get(int processId)
+    {
+        Marshal.ThrowExceptionForHR(CallGet(Factory, (uint)processId, Render, RoleMultimedia, out var value));
         try
         {
             var text = HString.Read(value);
@@ -88,7 +104,7 @@ public sealed class AppOutputPolicy : IDisposable
             return text;
         }
         finally { HString.Delete(value); }
-    });
+    }
 
     static unsafe int CallSet(IntPtr self, uint processId, int flow, int role, IntPtr device)
     {
@@ -111,10 +127,13 @@ public sealed class AppOutputPolicy : IDisposable
 
     public void Dispose()
     {
-        if (_factory == IntPtr.Zero)
-            return;
-        Marshal.Release(_factory);
-        _factory = IntPtr.Zero;
+        lock (_gate)
+        {
+            if (_factory == IntPtr.Zero)
+                return;
+            Marshal.Release(_factory);
+            _factory = IntPtr.Zero;
+        }
     }
 
     static class HString
